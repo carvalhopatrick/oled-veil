@@ -260,6 +260,22 @@ fn run_engine_loop(
                     );
                     if out.clicked_or_keyed || out.real_mouse_moved {
                         long_idle.on_user_activity();
+                        let pos = match inp {
+                            crate::context::input::InputEvent::MouseMove { x, y, .. }
+                            | crate::context::input::InputEvent::MouseClick { x, y, .. } => (x, y),
+                            crate::context::input::InputEvent::KeyPress { .. } => {
+                                let c = current_cursor_pos();
+                                (c.0, c.1)
+                            }
+                        };
+                        let mut st = shared.runtime_state.write();
+                        desktop_icons.on_user_input(
+                            pos,
+                            out.clicked_or_keyed,
+                            out.real_mouse_moved,
+                            now_ms,
+                            &mut st,
+                        );
                         immediate_eval = true;
                     }
                     if out.clicked_or_keyed {
@@ -312,8 +328,10 @@ fn run_engine_loop(
                     immediate_eval = true;
                 }
                 Win32Event::FocusChanged(_) | Win32Event::ForegroundChanged(_) => {
-                    desktop_icons.reassert_if_hidden();
                     immediate_eval = true;
+                }
+                Win32Event::DesktopListViewShown(h) => {
+                    desktop_icons.on_listview_shown(h);
                 }
                 Win32Event::WindowLocationChanged(_) | Win32Event::WindowMoveSizeEnd(_) => {}
                 Win32Event::HotkeyTriggered(id) => {
@@ -664,6 +682,14 @@ fn run_engine_loop(
         );
         if fallback_out.clicked_or_keyed || fallback_out.real_mouse_moved {
             long_idle.on_user_activity();
+            let mut st = shared.runtime_state.write();
+            desktop_icons.on_user_input(
+                cursor_xy,
+                fallback_out.clicked_or_keyed,
+                fallback_out.real_mouse_moved,
+                now_ms,
+                &mut st,
+            );
         }
         if fallback_out.clicked_or_keyed {
             auto_dim.peek_active = false;

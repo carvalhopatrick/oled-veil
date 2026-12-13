@@ -39,15 +39,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
     RegisterClassExW, RegisterWindowMessageW, SetLayeredWindowAttributes, SetTimer,
     SetWindowLongPtrW, SetWindowLongW, SetWindowPos, ShowWindow, TranslateMessage,
     UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, EVENT_OBJECT_DESTROY, EVENT_OBJECT_FOCUS,
-    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MOVESIZEEND, GWL_EXSTYLE,
-    GWLP_USERDATA, GW_HWNDPREV, HWND_TOPMOST, LWA_ALPHA, MSG, PBT_APMRESUMEAUTOMATIC,
-    PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE, REGISTER_NOTIFICATION_FLAGS, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA,
-    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_HOTKEY, WM_INPUT, WM_NCDESTROY, WM_PAINT, WM_POWERBROADCAST, WM_TIMER,
-    WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_OVERLAPPED, WS_POPUP, WTS_SESSION_LOCK,
-    WTS_SESSION_UNLOCK,
+    EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND,
+    EVENT_SYSTEM_MOVESIZEEND, GWL_EXSTYLE, GWLP_USERDATA, GW_HWNDPREV, HWND_TOPMOST, LWA_ALPHA,
+    MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE,
+    REGISTER_NOTIFICATION_FLAGS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
+    SW_SHOWNOACTIVATE, ULW_ALPHA, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_HOTKEY, WM_INPUT, WM_NCDESTROY, WM_PAINT, WM_POWERBROADCAST,
+    WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_OVERLAPPED, WS_POPUP,
+    WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 
 const WM_APP_WAKE: u32 = WM_APP + 1;
@@ -171,6 +171,7 @@ pub enum Win32Event {
     WindowDestroyed(isize),
     WindowMoveSizeEnd(isize),
     FocusChanged(isize),
+    DesktopListViewShown(isize),
     HotkeyTriggered(i32),
     ShowSettingsRequested,
     ZoneEditorSaved(Vec<crate::config::ZoneAppConfig>),
@@ -380,6 +381,7 @@ unsafe fn install_win_event_hooks() -> Vec<HWINEVENTHOOK> {
         (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
         (EVENT_OBJECT_DESTROY, EVENT_OBJECT_DESTROY),
         (EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS),
+        (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
     ];
     events
         .iter()
@@ -408,6 +410,13 @@ unsafe extern "system" fn win_event_proc(
                 EVENT_OBJECT_DESTROY => Some(Win32Event::WindowDestroyed(raw)),
                 EVENT_SYSTEM_MOVESIZEEND => Some(Win32Event::WindowMoveSizeEnd(raw)),
                 EVENT_OBJECT_FOCUS => Some(Win32Event::FocusChanged(raw)),
+                EVENT_OBJECT_SHOW => {
+                    if crate::features::desktop_icons::is_desktop_listview_hwnd(hwnd) {
+                        Some(Win32Event::DesktopListViewShown(raw))
+                    } else {
+                        None
+                    }
+                }
                 _ => None,
             };
             if let Some(e) = ev {
