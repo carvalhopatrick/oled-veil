@@ -12,17 +12,22 @@ mod tray;
 mod watchdog;
 
 use config::{load_config_from, load_state_from, portable_dir, DebugLogController};
+use crossbeam_channel::Sender;
 use engine::{spawn_engine_thread, EngineCmd, LiveSnapshot, SharedAppState};
 use features::pixel_refresh::PixelRefreshStatus;
 use ipc::IpcState;
 use overlay::{spawn_win32_thread, SHOW_SETTINGS_MSG_NAME};
 use parking_lot::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tauri::RunEvent;
 use tracing_subscriber::EnvFilter;
 use windows::core::w;
-use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, LPARAM, WPARAM};
+use windows::Win32::Foundation::{BOOL, GetLastError, ERROR_ALREADY_EXISTS, LPARAM, WPARAM};
+use windows::Win32::System::Console::{
+    SetConsoleCtrlHandler, CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT, CTRL_C_EVENT, CTRL_LOGOFF_EVENT,
+    CTRL_SHUTDOWN_EVENT,
+};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -30,6 +35,22 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::WindowsAndMessaging::{
     PostMessageW, RegisterWindowMessageW, HWND_BROADCAST,
 };
+
+static ENGINE_CMD_TX: OnceLock<Sender<EngineCmd>> = OnceLock::new();
+
+unsafe extern "system" fn console_ctrl_handler(ctrl_type: u32) -> BOOL {
+    match ctrl_type {
+        CTRL_C_EVENT | CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT
+        | CTRL_SHUTDOWN_EVENT => {
+            watchdog::recover_from_dirty_state();
+            if let Some(tx) = ENGINE_CMD_TX.get() {
+                let _ = tx.send(EngineCmd::Quit);
+            }
+            BOOL::from(ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT)
+        }
+        _ => BOOL(0),
+    }
+}
 
 fn main() {
     unsafe {
@@ -99,6 +120,10 @@ fn main() {
 
     let (win32_evt_tx, win32_evt_rx) = crossbeam_channel::unbounded();
     let (engine_cmd_tx, engine_cmd_rx) = crossbeam_channel::unbounded::<EngineCmd>();
+    let _ = ENGINE_CMD_TX.set(engine_cmd_tx.clone());
+    unsafe {
+        let _ = SetConsoleCtrlHandler(Some(console_ctrl_handler), true);
+    }
     let win32_handle = spawn_win32_thread(win32_evt_tx);
 
     let shared_for_setup = shared.clone();

@@ -25,11 +25,33 @@ function Find-VcVars64 {
     return $null
 }
 
-$running = Get-Process -Name "oled-veil" -ErrorAction SilentlyContinue
-if ($running) {
-    Write-Host "Stopping running oled-veil process..." -ForegroundColor Yellow
-    $running | Stop-Process -Force
-    Start-Sleep -Milliseconds 300
+$procs = @(Get-CimInstance Win32_Process -Filter "Name = 'oled-veil.exe'" -ErrorAction SilentlyContinue)
+if ($procs.Count -gt 0) {
+    $mainProcs = @($procs | Where-Object { $_.CommandLine -notmatch '--watchdog' })
+    $watchdogProcs = @($procs | Where-Object { $_.CommandLine -match '--watchdog' })
+
+    if ($mainProcs.Count -gt 0) {
+        Write-Host "Stopping running oled-veil process..." -ForegroundColor Yellow
+        foreach ($p in $mainProcs) {
+            Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+        if ($watchdogProcs.Count -gt 0) {
+            for ($i = 0; $i -lt 20; $i++) {
+                $still = @(Get-Process -Name "oled-veil" -ErrorAction SilentlyContinue)
+                if ($still.Count -eq 0) { break }
+                Start-Sleep -Milliseconds 100
+            }
+        } else {
+            Start-Sleep -Milliseconds 300
+        }
+    }
+}
+
+$remaining = @(Get-Process -Name "oled-veil" -ErrorAction SilentlyContinue)
+if ($remaining.Count -gt 0) {
+    Write-Host "Stopping remaining oled-veil process..." -ForegroundColor Yellow
+    $remaining | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 200
 }
 
 Write-Host "[1/2] Building frontend (ui)..." -ForegroundColor Cyan

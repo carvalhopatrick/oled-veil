@@ -44,8 +44,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, LWA_ALPHA, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND,
     PBT_POWERSETTINGCHANGE, REGISTER_NOTIFICATION_FLAGS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_HOTKEY, WM_INPUT,
-    WM_NCDESTROY, WM_PAINT, WM_POWERBROADCAST, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_HOTKEY,
+    WM_INPUT, WM_NCDESTROY, WM_PAINT, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_TIMER,
+    WM_WTSSESSION_CHANGE, WNDCLASSEXW,
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     WS_OVERLAPPED, WS_POPUP, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
@@ -172,6 +173,7 @@ pub enum Win32Event {
     HotkeyTriggered(i32),
     ShowSettingsRequested,
     ZoneEditorSaved(Vec<crate::config::ZoneAppConfig>),
+    SessionEnding,
 }
 
 struct OverlaySlot {
@@ -437,6 +439,10 @@ unsafe extern "system" fn control_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if msg == WM_QUERYENDSESSION {
+        return LRESULT(1);
+    }
+
     let mut handled = false;
     THREAD_STATE.with(|cell| {
         let mut borrow = cell.borrow_mut();
@@ -511,6 +517,13 @@ unsafe extern "system" fn control_wnd_proc(
                         }
                     }
                     _ => {}
+                }
+                handled = true;
+            }
+            WM_ENDSESSION => {
+                if wparam.0 != 0 {
+                    crate::watchdog::recover_from_dirty_state();
+                    let _ = state.evt_tx.send(Win32Event::SessionEnding);
                 }
                 handled = true;
             }

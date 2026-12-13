@@ -4,12 +4,13 @@ use crate::features::desktop_icons::restore_desktop_icons;
 use crate::features::taskbar::restore_taskbar_hwnd_alpha;
 use crate::monitors::{enumerate_monitors, set_monitor_hdr};
 use std::os::windows::process::CommandExt;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::{
-    CreateEventW, OpenEventW, OpenProcess, SetEvent, WaitForMultipleObjects, CREATE_NO_WINDOW,
-    EVENT_MODIFY_STATE, INFINITE, PROCESS_SYNCHRONIZE, SYNCHRONIZATION_ACCESS_RIGHTS,
+    CreateEventW, OpenEventW, OpenProcess, SetEvent, WaitForMultipleObjects,
+    CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS, EVENT_MODIFY_STATE,
+    INFINITE, PROCESS_SYNCHRONIZE, SYNCHRONIZATION_ACCESS_RIGHTS,
 };
 
 fn clean_event_name(pid: u32) -> String {
@@ -48,12 +49,24 @@ impl WatchdogController {
         }
 
         if let Ok(exe) = std::env::current_exe() {
-            if let Ok(child) = Command::new(exe)
-                .arg("--watchdog")
-                .arg(pid.to_string())
-                .creation_flags(CREATE_NO_WINDOW.0)
-                .spawn()
-            {
+            let detached_flags = (DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP).0;
+            let breakaway_flags =
+                (DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB).0;
+
+            let spawn_with_flags = |flags: u32| {
+                Command::new(&exe)
+                    .arg("--watchdog")
+                    .arg(pid.to_string())
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .creation_flags(flags)
+                    .spawn()
+            };
+
+            // Try breaking away from any parent Job Object so console/job kills don't terminate the watchdog;
+            // fall back to detached + new process group if the job disallows breakaway.
+            if let Ok(child) = spawn_with_flags(breakaway_flags).or_else(|_| spawn_with_flags(detached_flags)) {
                 self.child = Some(child);
             }
         }

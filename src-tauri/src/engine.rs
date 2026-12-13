@@ -366,6 +366,10 @@ fn run_engine_loop(
                     let _ = app.emit("veil://config-changed", ());
                     immediate_eval = true;
                 }
+                Win32Event::SessionEnding => {
+                    pending_cmds.push(EngineCmd::Quit);
+                    immediate_eval = true;
+                }
             }
         }
 
