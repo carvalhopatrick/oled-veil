@@ -1,4 +1,4 @@
-use crate::config::AppConfig;
+use crate::config::{AppConfig, LongIdleMethod};
 use crate::context::MonitorContext;
 use crate::monitors::MonitorInfo;
 use crate::overlay::{OverlayKey, OverlaySpec, OverlayVisual, OverlayZOrder};
@@ -23,9 +23,10 @@ pub struct LongIdleController {
     pub displays_powered_off: bool,
     /// Monitor IDs powered off via DDC/CI (to wake on input)
     ddc_off_monitors: Vec<MonitorInfo>,
-    /// Monitor IDs that rejected DDC/CI and fell back to 100% pure-black overlay
+    /// Monitor IDs covered by 100% pure-black overlay (Blackout method or DDC/CI fallback)
     fallback_blackout_ids: Arc<Mutex<HashSet<String>>>,
     test_triggered: bool,
+    test_active: bool,
 }
 
 impl LongIdleController {
@@ -46,25 +47,31 @@ impl LongIdleController {
         never_dim_active: bool,
     ) -> Vec<OverlaySpec> {
         let test_now = std::mem::take(&mut self.test_triggered);
+        if test_now {
+            self.test_active = true;
+        }
 
-        let blocked = !test_now
-            && (!cfg.oled_care.long_idle_off_enabled
+        let blocked = if self.test_active {
+            session_locked
+        } else {
+            !cfg.oled_care.long_idle_off_enabled
                 || paused
                 || session_locked
                 || never_dim_active
                 || contexts
                     .values()
-                    .any(|&c| c == MonitorContext::CompGame || c == MonitorContext::MoviePlaying));
+                    .any(|&c| c == MonitorContext::CompGame || c == MonitorContext::MoviePlaying)
+        };
 
         if blocked {
-            if self.displays_powered_off {
+            if self.displays_powered_off || self.test_active {
                 self.wake_subset();
             }
             return Vec::new();
         }
 
         let threshold_sec = (cfg.oled_care.long_idle_off_min as u64) * 60;
-        if !test_now && global_idle_sec < threshold_sec {
+        if !self.test_active && global_idle_sec < threshold_sec {
             if self.displays_powered_off {
                 self.wake_subset();
             }
@@ -73,37 +80,43 @@ impl LongIdleController {
 
         if !self.displays_powered_off {
             self.displays_powered_off = true;
-            let all_connected_protected = !monitors.is_empty()
-                && monitors.iter().all(|m| protected_set.contains(&m.id));
-
-            if all_connected_protected {
-                unsafe {
+            match cfg.oled_care.long_idle_off_method {
+                LongIdleMethod::WindowsSleep => unsafe {
                     let _ = PostMessageW(
                         HWND_BROADCAST,
                         WM_SYSCOMMAND,
                         WPARAM(SC_MONITORPOWER as usize),
                         LPARAM(2),
                     );
+                },
+                LongIdleMethod::DdcCi => {
+                    let targets: Vec<MonitorInfo> = monitors
+                        .iter()
+                        .filter(|m| protected_set.contains(&m.id))
+                        .cloned()
+                        .collect();
+                    self.ddc_off_monitors = targets.clone();
+                    let fallback = self.fallback_blackout_ids.clone();
+                    std::thread::spawn(move || {
+                        for mon in targets {
+                            if !set_monitor_ddc_power(mon.hmonitor, VCP_POWER_OFF) {
+                                fallback.lock().insert(mon.id);
+                            }
+                        }
+                    });
                 }
-            } else {
-                let targets: Vec<MonitorInfo> = monitors
-                    .iter()
-                    .filter(|m| protected_set.contains(&m.id))
-                    .cloned()
-                    .collect();
-                self.ddc_off_monitors = targets.clone();
-                let fallback = self.fallback_blackout_ids.clone();
-                std::thread::spawn(move || {
-                    for mon in targets {
-                        if !set_monitor_ddc_power(mon.hmonitor, VCP_POWER_OFF) {
-                            fallback.lock().insert(mon.id);
+                LongIdleMethod::Blackout => {
+                    let mut fb = self.fallback_blackout_ids.lock();
+                    for mon in monitors {
+                        if protected_set.contains(&mon.id) {
+                            fb.insert(mon.id.clone());
                         }
                     }
-                });
+                }
             }
         }
 
-        // Emit 100% pure-black fallback overlays for any subset monitor that rejected DDC/CI
+        // Emit 100% pure-black overlays for Blackout mode or any monitor that rejected DDC/CI
         let fb = self.fallback_blackout_ids.lock();
         monitors
             .iter()
@@ -120,13 +133,14 @@ impl LongIdleController {
     }
 
     pub fn on_user_activity(&mut self) {
-        if self.displays_powered_off {
+        if self.displays_powered_off || self.test_active {
             self.wake_subset();
         }
     }
 
     fn wake_subset(&mut self) {
         self.displays_powered_off = false;
+        self.test_active = false;
         self.fallback_blackout_ids.lock().clear();
         let targets = std::mem::take(&mut self.ddc_off_monitors);
         if !targets.is_empty() {

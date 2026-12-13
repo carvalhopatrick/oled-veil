@@ -11,7 +11,7 @@
 <div class="mb-5 flex flex-wrap items-start justify-between gap-3 border-b border-white/7 pb-4">
   <div>
     <h1 class="text-lg font-semibold tracking-tight text-zinc-100">{title}</h1>
-    <p class="mt-0.5 text-xs text-zinc-400">{subtitle}</p>
+    <p class="mt-0.5 whitespace-pre-line text-xs text-zinc-400">{subtitle}</p>
   </div>
   {#if confirming}
     <div class="flex items-center gap-2">

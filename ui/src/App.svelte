@@ -67,7 +67,6 @@
         {:else if activeSection === 'auto_dim'}
           <AutoDimPage
             {config}
-            {snapshot}
             onchange={handleConfigChange}
             onreset={() => api.resetSection('auto_dim')}
           />

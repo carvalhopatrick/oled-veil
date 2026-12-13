@@ -395,6 +395,20 @@ impl Default for AlertStyle {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LongIdleMethod {
+    DdcCi,
+    WindowsSleep,
+    Blackout,
+}
+
+impl Default for LongIdleMethod {
+    fn default() -> Self {
+        Self::DdcCi
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct OledCareConfig {
@@ -403,6 +417,7 @@ pub struct OledCareConfig {
     pub desktop_cursor_idle_sec: u32,
     pub long_idle_off_enabled: bool,
     pub long_idle_off_min: u32,
+    pub long_idle_off_method: LongIdleMethod,
     pub pixel_refresh_enabled: bool,
     pub pixel_refresh_days: u32,
     pub pixel_refresh_hours: u32,
@@ -418,6 +433,7 @@ impl Default for OledCareConfig {
             desktop_cursor_idle_sec: 10,
             long_idle_off_enabled: false,
             long_idle_off_min: 10,
+            long_idle_off_method: LongIdleMethod::DdcCi,
             pixel_refresh_enabled: false,
             pixel_refresh_days: 0,
             pixel_refresh_hours: 4,
@@ -602,6 +618,7 @@ impl AppConfig {
                 self.auto_dim = def.auto_dim;
                 self.oled_care.long_idle_off_enabled = def.oled_care.long_idle_off_enabled;
                 self.oled_care.long_idle_off_min = def.oled_care.long_idle_off_min;
+                self.oled_care.long_idle_off_method = def.oled_care.long_idle_off_method;
             }
             "browser_taskbar" => {
                 self.browser = def.browser;

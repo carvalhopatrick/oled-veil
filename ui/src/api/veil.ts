@@ -103,12 +103,15 @@ export interface ZonesConfig {
   apps: ZoneAppConfig[];
 }
 
+export type LongIdleMethod = 'ddc_ci' | 'windows_sleep' | 'blackout';
+
 export interface OledCareConfig {
   hide_desktop_icons: boolean;
   hide_cursor: boolean;
   desktop_cursor_idle_sec: number;
   long_idle_off_enabled: boolean;
   long_idle_off_min: number;
+  long_idle_off_method: LongIdleMethod;
   pixel_refresh_enabled: boolean;
   pixel_refresh_days: number;
   pixel_refresh_hours: number;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, type AppConfig, type LiveSnapshot } from '../api/veil';
+  import { api, type AppConfig, type LongIdleMethod } from '../api/veil';
   import DurationInput from '../components/DurationInput.svelte';
   import SectionHeader from '../components/SectionHeader.svelte';
   import Slider from '../components/Slider.svelte';
@@ -7,11 +7,10 @@
 
   interface Props {
     config: AppConfig;
-    snapshot: LiveSnapshot | null;
     onchange: (cfg: AppConfig) => void;
     onreset: () => void;
   }
-  let { config, snapshot, onchange, onreset }: Props = $props();
+  let { config, onchange, onreset }: Props = $props();
   let tab = $state<'sdr' | 'hdr'>('sdr');
 
   function patch(mutator: (c: AppConfig) => void) {
@@ -22,17 +21,26 @@
 
   let activeProfile = $derived(tab === 'hdr' ? config.auto_dim.hdr : config.auto_dim.sdr);
 
-  let connectedCount = $derived((snapshot?.monitors ?? []).filter((m) => m.connected).length);
-  let protectedConnectedCount = $derived(
-    (snapshot?.monitors ?? []).filter((m) => m.connected && m.protected).length
-  );
-
-  let scopeSummary = $derived.by(() => {
-    if (connectedCount > 0 && protectedConnectedCount >= connectedCount) {
-      return 'Uses Windows Display Sleep (all monitors protected)';
-    }
-    return `Uses DDC/CI per-monitor off + blackout fallback (${protectedConnectedCount} of ${connectedCount} monitors protected)`;
-  });
+  const longIdleMethods: { id: LongIdleMethod; label: string; description: string }[] = [
+    {
+      id: 'ddc_ci',
+      label: 'DDC/CI',
+      description:
+        'Powers off only protected monitors via hardware commands (falls back to blackout if unsupported). Not all displays support DDC/CI.',
+    },
+    {
+      id: 'windows_sleep',
+      label: 'Windows Sleep',
+      description:
+        'Uses Windows Display Sleep to power off all connected monitors system-wide until input resumes.',
+    },
+    {
+      id: 'blackout',
+      label: 'Blackout',
+      description:
+        'Covers protected monitors with a 100% pure-black overlay (pixels off on OLED) for instant wake with no signal loss.',
+    },
+  ];
 </script>
 
 <div class="space-y-4">
@@ -216,7 +224,9 @@
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h2 class="text-sm font-medium text-zinc-200">Long-Idle Display Off</h2>
-        <p class="mt-0.5 text-xs text-[#2DD4BF]">{scopeSummary}</p>
+        <p class="mt-0.5 text-xs text-zinc-500">
+          Turn off or black out protected displays after extended inactivity
+        </p>
       </div>
       <div class="flex items-center gap-3">
         <button
@@ -230,6 +240,34 @@
           checked={config.oled_care.long_idle_off_enabled}
           onchange={(v) => patch((c) => (c.oled_care.long_idle_off_enabled = v))}
         />
+      </div>
+    </div>
+
+    <div class="space-y-2">
+      <div class="text-xs font-medium text-zinc-400">Display Off Method</div>
+      <div class="grid grid-cols-1 gap-2.5 @lg:grid-cols-3">
+        {#each longIdleMethods as method}
+          {@const selected = config.oled_care.long_idle_off_method === method.id}
+          <button
+            type="button"
+            onclick={() => patch((c) => (c.oled_care.long_idle_off_method = method.id))}
+            class="flex flex-col gap-1 rounded-lg border p-3 text-left transition {selected
+              ? 'border-[#14B8A6]/60 bg-[#14B8A6]/10'
+              : 'border-white/7 bg-black/20 hover:border-white/15 hover:bg-white/5'}"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-semibold {selected ? 'text-[#2DD4BF]' : 'text-zinc-200'}">
+                {method.label}
+              </span>
+              <span
+                class="h-2 w-2 rounded-full {selected
+                  ? 'bg-[#14B8A6] shadow-[0_0_6px_#14B8A6]'
+                  : 'bg-white/15'}"
+              ></span>
+            </div>
+            <p class="text-[11px] leading-relaxed text-zinc-400">{method.description}</p>
+          </button>
+        {/each}
       </div>
     </div>
 
