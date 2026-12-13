@@ -43,7 +43,6 @@ export interface BrowserConfig {
   delay_sec: number;
   dim_percent: number;
   fade_in_ms: number;
-  only_when_video_playing: boolean;
   only_when_maximized: boolean;
   dim_sidebars: boolean;
   auto_detect_sidebars: boolean;

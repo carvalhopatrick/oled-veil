@@ -1,7 +1,6 @@
 use crate::config::AppConfig;
 use crate::context::{
-    is_browser_exe, is_browser_window_class, window_covers_monitor_fullscreen, MonitorContext,
-    WindowInfo,
+    is_browser_exe, is_browser_window_class, window_covers_monitor_fullscreen, WindowInfo,
 };
 use crate::monitors::{MonitorInfo, RectI};
 use crate::overlay::bitmap::DibShape;
@@ -67,7 +66,6 @@ impl BrowserDimmer {
         monitors: &[MonitorInfo],
         protected_set: &HashSet<String>,
         windows: &[WindowInfo],
-        contexts: &HashMap<String, MonitorContext>,
         cursor_pos: (i32, i32),
         address_bar_recent: bool,
         paused: bool,
@@ -104,15 +102,6 @@ impl BrowserDimmer {
             }
             if cfg.browser.only_when_maximized && !w.is_maximized && !preview {
                 continue;
-            }
-            if cfg.browser.only_when_video_playing && !preview {
-                let ctx = contexts
-                    .get(mon_id)
-                    .copied()
-                    .unwrap_or(MonitorContext::Desktop);
-                if ctx != MonitorContext::MoviePlaying {
-                    continue;
-                }
             }
 
             active_hwnds.insert(w.hwnd);

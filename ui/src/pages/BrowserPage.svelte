@@ -89,13 +89,6 @@
 
     <div class="space-y-2.5 border-t border-white/7 pt-3">
       <div class="flex items-center justify-between gap-4">
-        <span class="text-sm text-zinc-200">Only while a video is playing on this monitor</span>
-        <Toggle
-          checked={config.browser.only_when_video_playing}
-          onchange={(v) => patch((c) => (c.browser.only_when_video_playing = v))}
-        />
-      </div>
-      <div class="flex items-center justify-between gap-4">
         <span class="text-sm text-zinc-200">Only when the browser window is maximized</span>
         <Toggle
           checked={config.browser.only_when_maximized}

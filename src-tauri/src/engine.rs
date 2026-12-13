@@ -817,7 +817,6 @@ fn run_engine_loop(
             &monitors,
             &protected_set,
             &windows,
-            &contexts,
             cursor_xy,
             activity.address_bar_recently_focused(now_ms),
             auto_dim.paused,
