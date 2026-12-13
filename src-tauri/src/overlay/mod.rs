@@ -35,19 +35,19 @@ use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
-    GetWindow, GetWindowLongPtrW, GetWindowLongW, KillTimer, PostMessageW, PostQuitMessage,
-    RegisterClassExW, RegisterWindowMessageW, SetLayeredWindowAttributes, SetTimer,
-    SetWindowLongPtrW, SetWindowLongW, SetWindowPos, ShowWindow, TranslateMessage,
-    UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, EVENT_OBJECT_DESTROY, EVENT_OBJECT_FOCUS,
-    EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND,
-    EVENT_SYSTEM_MOVESIZEEND, GWL_EXSTYLE, GWLP_USERDATA, GW_HWNDPREV, HWND_TOPMOST, LWA_ALPHA,
-    MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE,
-    REGISTER_NOTIFICATION_FLAGS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
-    SW_SHOWNOACTIVATE, ULW_ALPHA, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
-    WM_DESTROY, WM_DISPLAYCHANGE, WM_HOTKEY, WM_INPUT, WM_NCDESTROY, WM_PAINT, WM_POWERBROADCAST,
-    WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_OVERLAPPED, WS_POPUP,
-    WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    GetWindow, GetWindowLongPtrW, GetWindowLongW, IsWindow, IsWindowVisible, KillTimer,
+    PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
+    SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW, SetWindowLongW, SetWindowPos,
+    ShowWindow, TranslateMessage, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW,
+    EVENT_OBJECT_DESTROY, EVENT_OBJECT_FOCUS, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW,
+    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MOVESIZEEND, GWL_EXSTYLE, GWLP_USERDATA, GW_HWNDPREV,
+    HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, LWA_ALPHA, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND,
+    PBT_POWERSETTINGCHANGE, REGISTER_NOTIFICATION_FLAGS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_HOTKEY, WM_INPUT,
+    WM_NCDESTROY, WM_PAINT, WM_POWERBROADCAST, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_OVERLAPPED, WS_POPUP, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 
 const WM_APP_WAKE: u32 = WM_APP + 1;
@@ -665,6 +665,13 @@ unsafe fn apply_overlay_spec(state: &mut ThreadState, spec: OverlaySpec) {
         return;
     }
 
+    let needs_restack = {
+        let slot = &state.slots[&spec.key];
+        slot.visible
+            && (slot.current_alpha > 0 || slot.target_alpha > 0)
+            && !is_slot_z_order_correct(slot.hwnd, spec.z_order, &state.owned_hwnds)
+    };
+
     let slot = state.slots.get_mut(&spec.key).unwrap();
     slot.pending_remove = false;
     let rect_changed = slot.rect != spec.rect;
@@ -691,6 +698,8 @@ unsafe fn apply_overlay_spec(state: &mut ThreadState, spec: OverlaySpec) {
     }
     if rect_changed || visual_changed || z_changed || spec.fade_ms == 0 {
         render_slot(slot, &state.owned_hwnds);
+    } else if needs_restack {
+        restack_slot(slot, &state.owned_hwnds);
     }
 }
 
@@ -787,7 +796,19 @@ unsafe fn render_slot(slot: &mut OverlaySlot, owned_hwnds: &HashSet<isize>) {
     let w = slot.rect.width().max(1);
     let h = slot.rect.height().max(1);
 
-    let insert_after = compute_insert_after(slot.z_order, owned_hwnds);
+    let (band_switch, insert_after) =
+        compute_z_order_placement(slot.hwnd, slot.z_order, owned_hwnds);
+    if let Some(band_hwnd) = band_switch {
+        let _ = SetWindowPos(
+            slot.hwnd,
+            band_hwnd,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+        );
+    }
     let mut flags = SWP_NOACTIVATE;
     if !slot.visible {
         flags |= SWP_SHOWWINDOW;
@@ -838,39 +859,133 @@ unsafe fn render_slot(slot: &mut OverlaySlot, owned_hwnds: &HashSet<isize>) {
     }
 }
 
-/// Computes the HWND to pass as `hWndInsertAfter` to `SetWindowPos`.
-/// For window-attached overlays (Browser/Zones), walks `GW_HWNDPREV` above the target window
-/// (skipping our own overlay HWNDs) so unrelated foreground windows naturally occlude background strips.
-unsafe fn compute_insert_after(z_order: OverlayZOrder, owned_hwnds: &HashSet<isize>) -> HWND {
+/// Re-applies only Z-order for an already-visible overlay whose target window jumped ahead of it
+/// (e.g. switching away from a dimmed browser window and back to it).
+unsafe fn restack_slot(slot: &OverlaySlot, owned_hwnds: &HashSet<isize>) {
+    let (band_switch, insert_after) =
+        compute_z_order_placement(slot.hwnd, slot.z_order, owned_hwnds);
+    if let Some(band_hwnd) = band_switch {
+        let _ = SetWindowPos(
+            slot.hwnd,
+            band_hwnd,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+        );
+    }
+    let _ = SetWindowPos(
+        slot.hwnd,
+        insert_after,
+        0,
+        0,
+        0,
+        0,
+        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+    );
+}
+
+/// Checks whether `slot_hwnd` is still stacked immediately above its target window (allowing only
+/// our own overlay windows and invisible windows in the same topmost band between them).
+unsafe fn is_slot_z_order_correct(
+    slot_hwnd: HWND,
+    z_order: OverlayZOrder,
+    owned_hwnds: &HashSet<isize>,
+) -> bool {
     match z_order {
-        OverlayZOrder::Topmost => HWND_TOPMOST,
+        OverlayZOrder::Topmost => {
+            let ex = GetWindowLongW(slot_hwnd, GWL_EXSTYLE) as u32;
+            (ex & WS_EX_TOPMOST.0) != 0
+        }
         OverlayZOrder::AboveTarget(target_raw) => {
             let target = HWND(target_raw as *mut c_void);
-            if target.is_invalid() {
-                return HWND_TOPMOST;
+            if target.is_invalid() || !IsWindow(target).as_bool() {
+                return true;
             }
-            let target_ex = GetWindowLongW(target, GWL_EXSTYLE) as u32;
-            let target_topmost = (target_ex & WS_EX_TOPMOST.0) != 0;
-            let mut prev = GetWindow(target, GW_HWNDPREV).unwrap_or_default();
-            while !prev.is_invalid() && owned_hwnds.contains(&(prev.0 as isize)) {
-                prev = GetWindow(prev, GW_HWNDPREV).unwrap_or_default();
+            let target_topmost =
+                (GetWindowLongW(target, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0) != 0;
+            let slot_topmost =
+                (GetWindowLongW(slot_hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0) != 0;
+            if target_topmost != slot_topmost {
+                return false;
             }
-            if prev.is_invalid() {
-                if target_topmost {
-                    HWND_TOPMOST
-                } else {
-                    HWND(std::ptr::null_mut()) // HWND_TOP
+            let mut cur = GetWindow(target, GW_HWNDPREV).unwrap_or_default();
+            let mut steps = 0usize;
+            while !cur.is_invalid() && steps < 256 {
+                steps += 1;
+                if cur == slot_hwnd {
+                    return true;
                 }
-            } else {
-                prev
+                let cur_topmost =
+                    (GetWindowLongW(cur, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0) != 0;
+                if cur_topmost != target_topmost {
+                    return false;
+                }
+                if !owned_hwnds.contains(&(cur.0 as isize)) && IsWindowVisible(cur).as_bool() {
+                    return false;
+                }
+                cur = GetWindow(cur, GW_HWNDPREV).unwrap_or_default();
             }
+            false
         }
     }
 }
 
-#[allow(dead_code)]
-fn _unused_swp_flags() {
-    let _ = (SWP_NOMOVE, SWP_NOSIZE);
+/// Computes an optional topmost-band transition HWND plus the `hWndInsertAfter` HWND for `SetWindowPos`.
+/// For window-attached overlays (Browser/Zones), walks `GW_HWNDPREV` above the target window within the
+/// target's topmost/non-topmost band (skipping our own overlay HWNDs) so unrelated foreground windows
+/// naturally occlude background strips while foreground targets get `HWND_TOP`/`HWND_TOPMOST`.
+unsafe fn compute_z_order_placement(
+    slot_hwnd: HWND,
+    z_order: OverlayZOrder,
+    owned_hwnds: &HashSet<isize>,
+) -> (Option<HWND>, HWND) {
+    match z_order {
+        OverlayZOrder::Topmost => (None, HWND_TOPMOST),
+        OverlayZOrder::AboveTarget(target_raw) => {
+            let target = HWND(target_raw as *mut c_void);
+            if target.is_invalid() || !IsWindow(target).as_bool() {
+                return (None, HWND_TOP);
+            }
+            let target_topmost =
+                (GetWindowLongW(target, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0) != 0;
+            let slot_topmost =
+                (GetWindowLongW(slot_hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0) != 0;
+
+            let mut prev = GetWindow(target, GW_HWNDPREV).unwrap_or_default();
+            let mut steps = 0usize;
+            while !prev.is_invalid() && steps < 256 {
+                steps += 1;
+                let prev_topmost =
+                    (GetWindowLongW(prev, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0) != 0;
+                if prev_topmost != target_topmost {
+                    // Crossed band boundary: target is at the top of its band.
+                    prev = HWND::default();
+                    break;
+                }
+                if owned_hwnds.contains(&(prev.0 as isize)) {
+                    prev = GetWindow(prev, GW_HWNDPREV).unwrap_or_default();
+                    continue;
+                }
+                break;
+            }
+
+            if target_topmost {
+                let band_switch = (!slot_topmost).then_some(HWND_TOPMOST);
+                let insert_after = if prev.is_invalid() {
+                    HWND_TOPMOST
+                } else {
+                    prev
+                };
+                (band_switch, insert_after)
+            } else {
+                let band_switch = slot_topmost.then_some(HWND_NOTOPMOST);
+                let insert_after = if prev.is_invalid() { HWND_TOP } else { prev };
+                (band_switch, insert_after)
+            }
+        }
+    }
 }
 
 unsafe fn clear_identify_overlays(state: &mut ThreadState) {
