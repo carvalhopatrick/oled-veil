@@ -268,6 +268,11 @@ impl ActivityTracker {
         }
     }
 
+    pub fn update_monitor_dimmed_anchor(&mut self, monitor_id: &str, cursor: (i32, i32)) {
+        self.dimmed_cursor_anchor
+            .insert(monitor_id.to_string(), cursor);
+    }
+
     pub fn on_input(
         &mut self,
         ev: &InputEvent,
@@ -287,6 +292,7 @@ impl ActivityTracker {
             } => {
                 self.last_seen_cursor_xy = (*x, *y);
                 let target_mon = find_monitor_id(monitors, *hmonitor, Some((*x, *y)));
+                outcome.target_monitor_id = target_mon.clone();
 
                 if let Some(ref mon_id) = target_mon {
                     // Check >= 4px jitter filter if monitor is currently dimmed
@@ -325,6 +331,7 @@ impl ActivityTracker {
                 outcome.real_mouse_moved = true;
                 outcome.clicked_or_keyed = true;
                 if let Some(mon_id) = find_monitor_id(monitors, *hmonitor, Some((*x, *y))) {
+                    outcome.target_monitor_id = Some(mon_id.clone());
                     self.wake_monitor(&mon_id, *tick_ms, protected_ids, wake_all_together);
                 }
             }
@@ -341,6 +348,7 @@ impl ActivityTracker {
                     outcome.address_bar_shortcut = true;
                 }
                 if let Some(mon_id) = find_monitor_id(monitors, *fg_hmonitor, None) {
+                    outcome.target_monitor_id = Some(mon_id.clone());
                     self.wake_monitor(&mon_id, *tick_ms, protected_ids, wake_all_together);
                 } else if wake_all_together {
                     for pid in protected_ids {
@@ -424,6 +432,7 @@ impl ActivityTracker {
             let mon_id = find_monitor_id(monitors, target_hmon, Some((cx, cy)));
             self.global_last_active_ms = sys_last_ms;
             outcome.clicked_or_keyed = true;
+            outcome.target_monitor_id = mon_id.clone();
             if let Some(id) = mon_id {
                 self.wake_monitor(&id, sys_last_ms, protected_ids, wake_all_together);
             } else if wake_all_together {
@@ -486,6 +495,7 @@ pub struct InputOutcome {
     pub clicked_or_keyed: bool,
     pub cursor_temp_reveal: bool,
     pub address_bar_shortcut: bool,
+    pub target_monitor_id: Option<String>,
 }
 
 #[cfg(test)]

@@ -28,7 +28,7 @@ use crate::watchdog::WatchdogController;
 use crossbeam_channel::{Receiver, Sender};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -220,6 +220,7 @@ fn run_engine_loop(
     let mut tray_ctrl = TrayController::new(&app, &shared.config.read(), &initial_tray_snap, cmd_tx.clone()).ok();
 
     let mut last_full_eval = Instant::now() - Duration::from_millis(200);
+    let mut last_blacked_out_ids: HashSet<String> = HashSet::new();
     loop {
         let mut pending_win32 = Vec::new();
         let mut pending_cmds = Vec::new();
@@ -261,7 +262,6 @@ fn run_engine_loop(
                         cfg.auto_dim.click_only_wake,
                     );
                     if out.clicked_or_keyed || out.real_mouse_moved {
-                        long_idle.on_user_activity();
                         let pos = match inp {
                             crate::context::input::InputEvent::MouseMove { x, y, .. }
                             | crate::context::input::InputEvent::MouseClick { x, y, .. } => (x, y),
@@ -270,6 +270,37 @@ fn run_engine_loop(
                                 (c.0, c.1)
                             }
                         };
+                        let fallback_mon = monitors
+                            .iter()
+                            .find(|m| m.rect.contains_point(pos.0, pos.1))
+                            .map(|m| m.id.as_str());
+                        let target_mon = out.target_monitor_id.as_deref().or(fallback_mon);
+
+                        if long_idle.is_in_grace(now_ms) || auto_dim.is_blackout_in_grace(now_ms) {
+                            if let Some(id) = target_mon {
+                                if last_blacked_out_ids.contains(id) {
+                                    activity.update_monitor_dimmed_anchor(id, pos);
+                                }
+                            }
+                        } else {
+                            let wake_all = cfg.auto_dim.wake_all_together;
+                            let mut woken = long_idle.on_user_activity(target_mon, wake_all, now_ms);
+                            woken.extend(auto_dim.wake_manual_blackout(target_mon, wake_all, now_ms));
+                            if let Some(id) = target_mon {
+                                if last_blacked_out_ids.contains(id) {
+                                    woken.push(id.to_string());
+                                }
+                            }
+                            for wid in woken {
+                                activity.wake_monitor(
+                                    &wid,
+                                    now_ms,
+                                    &cfg.monitors.protected_ids,
+                                    wake_all,
+                                );
+                            }
+                        }
+
                         let mut st = shared.runtime_state.write();
                         desktop_icons.on_user_input(
                             pos,
@@ -408,26 +439,22 @@ fn run_engine_loop(
                 EngineCmd::SetManualDim(v) => {
                     auto_dim.manual_dim = v;
                     if v {
-                        auto_dim.manual_blackout = false;
+                        auto_dim.set_manual_blackout(false, &[], now_ms);
                     }
                 }
                 EngineCmd::ToggleManualDim => {
                     auto_dim.manual_dim = !auto_dim.manual_dim;
                     if auto_dim.manual_dim {
-                        auto_dim.manual_blackout = false;
+                        auto_dim.set_manual_blackout(false, &[], now_ms);
                     }
                 }
                 EngineCmd::SetManualBlackout(v) => {
-                    auto_dim.manual_blackout = v;
-                    if v {
-                        auto_dim.manual_dim = false;
-                    }
+                    let prot_ids = shared.config.read().monitors.protected_ids.clone();
+                    auto_dim.set_manual_blackout(v, &prot_ids, now_ms);
                 }
                 EngineCmd::ToggleManualBlackout => {
-                    auto_dim.manual_blackout = !auto_dim.manual_blackout;
-                    if auto_dim.manual_blackout {
-                        auto_dim.manual_dim = false;
-                    }
+                    let prot_ids = shared.config.read().monitors.protected_ids.clone();
+                    auto_dim.toggle_manual_blackout(&prot_ids, now_ms);
                 }
                 EngineCmd::ToggleHdr => {
                     let cfg = shared.config.read();
@@ -462,7 +489,7 @@ fn run_engine_loop(
                     browser_dim.start_test_preview(now_ms);
                 }
                 EngineCmd::TestLongIdle => {
-                    long_idle.trigger_test();
+                    long_idle.trigger_test(now_ms);
                 }
                 EngineCmd::TestPixelRefresh => {
                     let st = shared.runtime_state.read();
@@ -533,9 +560,10 @@ fn run_engine_loop(
                     taskbar_prot.restore_transparent_taskbars(&mut st);
                     preset_ctrl.restore_hdr_if_needed(&mut st, &monitors);
                     auto_dim.manual_dim = false;
-                    auto_dim.manual_blackout = false;
+                    auto_dim.set_manual_blackout(false, &[], now_ms);
                     auto_dim.peek_active = false;
                     auto_dim.cancel_test_preview();
+                    long_idle.on_user_activity(None, true, u64::MAX);
                     let _ = save_state_to(&dir, &st);
                 }
                 EngineCmd::ResetSection(section) => {
@@ -691,7 +719,37 @@ fn run_engine_loop(
             cursor_pos_full,
         );
         if fallback_out.clicked_or_keyed || fallback_out.real_mouse_moved {
-            long_idle.on_user_activity();
+            let fallback_mon = monitors
+                .iter()
+                .find(|m| m.rect.contains_point(cursor_xy.0, cursor_xy.1))
+                .map(|m| m.id.as_str());
+            let target_mon = fallback_out.target_monitor_id.as_deref().or(fallback_mon);
+
+            if long_idle.is_in_grace(now_ms) || auto_dim.is_blackout_in_grace(now_ms) {
+                if let Some(id) = target_mon {
+                    if last_blacked_out_ids.contains(id) {
+                        activity.update_monitor_dimmed_anchor(id, cursor_xy);
+                    }
+                }
+            } else {
+                let wake_all = cfg_snap.auto_dim.wake_all_together;
+                let mut woken = long_idle.on_user_activity(target_mon, wake_all, now_ms);
+                woken.extend(auto_dim.wake_manual_blackout(target_mon, wake_all, now_ms));
+                if let Some(id) = target_mon {
+                    if last_blacked_out_ids.contains(id) {
+                        woken.push(id.to_string());
+                    }
+                }
+                for wid in woken {
+                    activity.wake_monitor(
+                        &wid,
+                        now_ms,
+                        &cfg_snap.monitors.protected_ids,
+                        wake_all,
+                    );
+                }
+            }
+
             let mut st = shared.runtime_state.write();
             desktop_icons.on_user_input(
                 cursor_xy,
@@ -707,17 +765,25 @@ fn run_engine_loop(
         let mut all_specs: Vec<OverlaySpec> = Vec::new();
         let mut monitor_statuses = Vec::new();
         let mut any_dimmed = false;
-        let mut any_protected_awake_unblacked = false;
+        let mut per_monitor_idle_sec: HashMap<String, u64> = HashMap::new();
+        let mut never_dim_monitors: HashSet<String> = HashSet::new();
+        let mut dimmed_monitor_ids: HashSet<String> = HashSet::new();
+        let mut blacked_out_ids: HashSet<String> = HashSet::new();
+        let mut auto_dim_alphas: HashMap<String, u8> = HashMap::new();
 
         for mon in &monitors {
             let is_prot = protected_set.contains(&mon.id);
             let ctx = contexts.get(&mon.id).copied().unwrap_or(MonitorContext::Desktop);
             let idle_sec = activity.idle_sec_for(&mon.id, now_ms);
+            per_monitor_idle_sec.insert(mon.id.clone(), idle_sec);
 
             let never_dim_on_mon = windows.iter().any(|w| {
                 w.monitor_id.as_deref() == Some(&mon.id)
                     && cfg_snap.rules.never_dim_exes.contains(&w.exe)
             });
+            if never_dim_on_mon {
+                never_dim_monitors.insert(mon.id.clone());
+            }
 
             if is_prot {
                 let decision = auto_dim.evaluate_monitor(
@@ -731,13 +797,14 @@ fn run_engine_loop(
                     now_ms,
                 );
                 let dimmed_now = decision.target_alpha > 0;
-                activity.set_monitor_dimmed_anchor(&mon.id, dimmed_now, cursor_xy);
                 if dimmed_now {
                     any_dimmed = true;
+                    dimmed_monitor_ids.insert(mon.id.clone());
                 }
-                if decision.target_alpha < 250 && !long_idle.displays_powered_off {
-                    any_protected_awake_unblacked = true;
+                if decision.target_alpha >= 255 {
+                    blacked_out_ids.insert(mon.id.clone());
                 }
+                auto_dim_alphas.insert(mon.id.clone(), decision.target_alpha);
                 all_specs.push(AutoDimEngine::build_overlay_spec(mon, &decision));
                 monitor_statuses.push(MonitorLiveStatus {
                     id: mon.id.clone(),
@@ -758,7 +825,6 @@ fn run_engine_loop(
                     current_dim_percent: ((decision.target_alpha as f32 / 255.0) * 100.0).round() as u8,
                 });
             } else {
-                activity.set_monitor_dimmed_anchor(&mon.id, false, cursor_xy);
                 monitor_statuses.push(MonitorLiveStatus {
                     id: mon.id.clone(),
                     friendly_name: mon.friendly_name.clone(),
@@ -777,6 +843,50 @@ fn run_engine_loop(
                     timeout_sec: 0,
                     current_dim_percent: 0,
                 });
+            }
+        }
+
+        // Evaluate Long-Idle Display Off before cursor hiding and anchor updates so blackout state is current
+        let global_idle = activity.global_idle_sec(now_ms);
+        all_specs.extend(long_idle.update(
+            &cfg_snap,
+            &monitors,
+            &protected_set,
+            &contexts,
+            &per_monitor_idle_sec,
+            global_idle,
+            auto_dim.paused,
+            session_locked,
+            preset_overrides.never_dim,
+            &never_dim_monitors,
+        ));
+        blacked_out_ids.extend(long_idle.blacked_out_monitor_ids());
+        last_blacked_out_ids = blacked_out_ids.clone();
+
+        let in_blackout_grace =
+            long_idle.is_in_grace(now_ms) || auto_dim.is_blackout_in_grace(now_ms);
+        let mut any_protected_awake_unblacked = false;
+        for mon in &monitors {
+            let is_prot = protected_set.contains(&mon.id);
+            let is_blacked = blacked_out_ids.contains(&mon.id);
+            let is_dimmed = dimmed_monitor_ids.contains(&mon.id);
+            if is_prot {
+                let alpha = auto_dim_alphas.get(&mon.id).copied().unwrap_or(0);
+                if alpha < 250 && !long_idle.is_monitor_off_or_blacked_out(&mon.id) {
+                    any_protected_awake_unblacked = true;
+                }
+                let cursor_inside = mon.rect.contains_point(cursor_xy.0, cursor_xy.1);
+                if (is_dimmed || is_blacked) && cursor_inside {
+                    if is_blacked && in_blackout_grace {
+                        activity.update_monitor_dimmed_anchor(&mon.id, cursor_xy);
+                    } else {
+                        activity.set_monitor_dimmed_anchor(&mon.id, true, cursor_xy);
+                    }
+                } else {
+                    activity.set_monitor_dimmed_anchor(&mon.id, false, cursor_xy);
+                }
+            } else {
+                activity.set_monitor_dimmed_anchor(&mon.id, false, cursor_xy);
             }
         }
 
@@ -853,6 +963,7 @@ fn run_engine_loop(
                 &cfg_snap,
                 &monitors,
                 &protected_set,
+                &blacked_out_ids,
                 &contexts,
                 cursor_pos_full.2,
                 global_idle,
@@ -873,22 +984,6 @@ fn run_engine_loop(
             auto_dim.paused,
             session_locked,
             now_ms,
-        ));
-
-        let global_idle = activity.global_idle_sec(now_ms);
-        let never_dim_global = preset_overrides.never_dim
-            || windows
-                .iter()
-                .any(|w| cfg_snap.rules.never_dim_exes.contains(&w.exe));
-        all_specs.extend(long_idle.update(
-            &cfg_snap,
-            &monitors,
-            &protected_set,
-            &contexts,
-            global_idle,
-            auto_dim.paused,
-            session_locked,
-            never_dim_global,
         ));
 
         win32.send(Win32Cmd::ApplyOverlays {
@@ -1022,7 +1117,7 @@ fn handle_hotkey_action(
             desktop_icons.restore_if_needed(&mut st);
             taskbar_prot.restore_transparent_taskbars(&mut st);
             auto_dim.manual_dim = false;
-            auto_dim.manual_blackout = false;
+            auto_dim.set_manual_blackout(false, &[], 0);
             auto_dim.peek_active = false;
         }
     }

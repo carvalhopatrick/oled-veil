@@ -38,6 +38,7 @@ impl CursorHider {
         cfg: &AppConfig,
         monitors: &[MonitorInfo],
         protected_set: &HashSet<String>,
+        blacked_out_ids: &HashSet<String>,
         contexts: &HashMap<String, MonitorContext>,
         cursor_hmonitor: isize,
         global_idle_sec: u64,
@@ -47,6 +48,24 @@ impl CursorHider {
         state: &mut RuntimeState,
         watchdog: &mut WatchdogController,
     ) {
+        let cursor_mon_id = monitors
+            .iter()
+            .find(|m| m.hmonitor == cursor_hmonitor)
+            .map(|m| m.id.as_str());
+
+        let cursor_on_blacked_out = cursor_mon_id.is_some_and(|id| blacked_out_ids.contains(id));
+
+        // Always hide cursor while it sits on a blacked-out monitor (unless session locked)
+        if cursor_on_blacked_out && !session_locked {
+            if !self.cursors_hidden {
+                state.dirty_cursors_hidden = true;
+                watchdog.ensure_running_and_save_state(state);
+                blank_system_cursors();
+                self.cursors_hidden = true;
+            }
+            return;
+        }
+
         let comp_game_active = contexts
             .values()
             .any(|&c| c == MonitorContext::CompGame);
@@ -62,10 +81,7 @@ impl CursorHider {
             return;
         }
 
-        let cursor_on_protected = monitors
-            .iter()
-            .find(|m| m.hmonitor == cursor_hmonitor)
-            .is_some_and(|m| protected_set.contains(&m.id));
+        let cursor_on_protected = cursor_mon_id.is_some_and(|id| protected_set.contains(id));
 
         if !cursor_on_protected || global_idle_sec < cfg.oled_care.desktop_cursor_idle_sec as u64 {
             self.restore_if_needed(state);

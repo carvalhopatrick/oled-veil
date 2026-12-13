@@ -285,7 +285,9 @@
     </div>
 
     <Slider
-      label="Global Idle Delay"
+      label={config.oled_care.long_idle_off_method === 'windows_sleep'
+        ? 'Global Idle Delay'
+        : 'Idle Delay'}
       layout="inline"
       value={config.oled_care.long_idle_off_min}
       min={1}

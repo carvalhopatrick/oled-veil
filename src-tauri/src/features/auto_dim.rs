@@ -4,7 +4,7 @@ use crate::features::presets::EffectivePresetOverrides;
 use crate::monitors::MonitorInfo;
 use crate::overlay::{OverlayKey, OverlaySpec, OverlayVisual, OverlayZOrder};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -28,6 +28,8 @@ pub struct MonitorDimDecision {
 pub struct AutoDimEngine {
     pub manual_dim: bool,
     pub manual_blackout: bool,
+    manual_blackout_ids: HashSet<String>,
+    manual_blackout_grace_until_ms: u64,
     pub paused: bool,
     pub peek_active: bool,
     test_preview_until_ms: u64,
@@ -35,6 +37,55 @@ pub struct AutoDimEngine {
 }
 
 impl AutoDimEngine {
+    const BLACKOUT_GRACE_MS: u64 = 400;
+
+    pub fn set_manual_blackout(&mut self, on: bool, protected_ids: &[String], now_ms: u64) {
+        if on {
+            self.manual_dim = false;
+            self.manual_blackout_ids = protected_ids.iter().cloned().collect();
+            self.manual_blackout = !self.manual_blackout_ids.is_empty();
+            self.manual_blackout_grace_until_ms = now_ms.saturating_add(Self::BLACKOUT_GRACE_MS);
+        } else {
+            self.manual_blackout = false;
+            self.manual_blackout_ids.clear();
+            self.manual_blackout_grace_until_ms = 0;
+        }
+    }
+
+    pub fn toggle_manual_blackout(&mut self, protected_ids: &[String], now_ms: u64) {
+        let next = !self.manual_blackout;
+        self.set_manual_blackout(next, protected_ids, now_ms);
+    }
+
+    pub fn is_blackout_in_grace(&self, now_ms: u64) -> bool {
+        self.manual_blackout && now_ms < self.manual_blackout_grace_until_ms
+    }
+
+    /// Wakes manually blacked-out monitors on user input/mouse move in that monitor.
+    /// Returns the monitor IDs that were woken.
+    pub fn wake_manual_blackout(
+        &mut self,
+        target_mon_id: Option<&str>,
+        wake_all: bool,
+        now_ms: u64,
+    ) -> Vec<String> {
+        if !self.manual_blackout || now_ms < self.manual_blackout_grace_until_ms {
+            return Vec::new();
+        }
+        if wake_all {
+            let woken: Vec<String> = self.manual_blackout_ids.drain().collect();
+            self.manual_blackout = false;
+            return woken;
+        }
+        if let Some(id) = target_mon_id {
+            if self.manual_blackout_ids.remove(id) {
+                self.manual_blackout = !self.manual_blackout_ids.is_empty();
+                return vec![id.to_string()];
+            }
+        }
+        Vec::new()
+    }
+
     pub fn start_test_preview(&mut self, now_ms: u64, fade_in_ms: u32) {
         self.test_preview_until_ms = now_ms
             .saturating_add(3000)
@@ -63,7 +114,7 @@ impl AutoDimEngine {
     ) -> MonitorDimDecision {
         // Manual blackout / manual dim take precedence over idle automation (unless session locked)
         if !session_locked && !self.peek_active {
-            if self.manual_blackout {
+            if self.manual_blackout && self.manual_blackout_ids.contains(&mon.id) {
                 let prev = self.last_alphas.insert(mon.id.clone(), 255).unwrap_or(0);
                 let fade_ms = if prev < 255 {
                     cfg.auto_dim.fade_in_ms.min(350)
@@ -369,5 +420,30 @@ mod tests {
         );
         assert_eq!(d_after.phase, DimPhase::Active);
         assert_eq!(d_after.target_alpha, 0);
+
+        // Manual blackout respects grace period, ignores input on other monitor, wakes on input in blacked-out monitor
+        let prot = vec!["MON_1".to_string()];
+        engine.set_manual_blackout(true, &prot, 30_000);
+        let d_blk = engine.evaluate_monitor(
+            &mon_sdr,
+            &cfg,
+            MonitorContext::Desktop,
+            0,
+            false,
+            false,
+            &preset,
+            30_100,
+        );
+        assert_eq!(d_blk.phase, DimPhase::ManualBlackout);
+        assert_eq!(d_blk.target_alpha, 255);
+
+        assert!(engine.wake_manual_blackout(Some("MON_1"), false, 30_200).is_empty());
+        assert!(engine.wake_manual_blackout(Some("MON_2"), false, 30_500).is_empty());
+        assert!(engine.manual_blackout);
+        assert_eq!(
+            engine.wake_manual_blackout(Some("MON_1"), false, 30_600),
+            vec!["MON_1".to_string()]
+        );
+        assert!(!engine.manual_blackout);
     }
 }
