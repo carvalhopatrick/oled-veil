@@ -1,47 +1,49 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="1024" height="1024">
-  <!-- OLED Veil: five bars stepping down into a V, tops clipped by the arc of an invisible "veil" circle -->
+  <!-- OLED Veil: five RGBGR subpixel bars stepping down into a V, tops clipped by the arc of an invisible "veil" circle -->
   <defs>
-    <linearGradient id="bar" x1="0" y1="50" x2="0" y2="214" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#5EE9B5"/>
-      <stop offset="1" stop-color="#2A6951"/>
+    <linearGradient id="arcGlow" x1="8" y1="0" x2="248" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF1736" stop-opacity="0"/>
+      <stop offset="0.16" stop-color="#FF1736" stop-opacity="1"/>
+      <stop offset="0.33" stop-color="#00FF6A" stop-opacity="1"/>
+      <stop offset="0.50" stop-color="#0088FF" stop-opacity="1"/>
+      <stop offset="0.67" stop-color="#00FF6A" stop-opacity="1"/>
+      <stop offset="0.84" stop-color="#FF1736" stop-opacity="1"/>
+      <stop offset="1" stop-color="#FF1736" stop-opacity="0"/>
     </linearGradient>
-    <linearGradient id="arcGlow" x1="10" y1="0" x2="246" y2="0" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#5EE9B5" stop-opacity="0"/>
-      <stop offset="0.16" stop-color="#5EE9B5" stop-opacity="1"/>
-      <stop offset="0.84" stop-color="#5EE9B5" stop-opacity="1"/>
-      <stop offset="1" stop-color="#5EE9B5" stop-opacity="0"/>
-    </linearGradient>
-    <linearGradient id="arcRim" x1="10" y1="0" x2="246" y2="0" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#B5FCE1" stop-opacity="0"/>
-      <stop offset="0.16" stop-color="#B5FCE1" stop-opacity="0.95"/>
-      <stop offset="0.84" stop-color="#B5FCE1" stop-opacity="0.95"/>
-      <stop offset="1" stop-color="#B5FCE1" stop-opacity="0"/>
+    <linearGradient id="arcRim" x1="8" y1="0" x2="248" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF3B56" stop-opacity="0"/>
+      <stop offset="0.16" stop-color="#FF3B56" stop-opacity="1"/>
+      <stop offset="0.33" stop-color="#2EFF88" stop-opacity="1"/>
+      <stop offset="0.50" stop-color="#299CFF" stop-opacity="1"/>
+      <stop offset="0.67" stop-color="#2EFF88" stop-opacity="1"/>
+      <stop offset="0.84" stop-color="#FF3B56" stop-opacity="1"/>
+      <stop offset="1" stop-color="#FF3B56" stop-opacity="0"/>
     </linearGradient>
     <mask id="veil" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
       <rect width="256" height="256" fill="#fff"/>
       <circle cx="128" cy="-111" r="178" fill="#000"/>
     </mask>
-    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
-      <feGaussianBlur stdDeviation="6"/>
+    <filter id="glowWide" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="10"/>
     </filter>
-    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%">
-      <feGaussianBlur stdDeviation="5"/>
+    <filter id="glowCore" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4"/>
     </filter>
-    <g id="bars" stroke="url(#bar)" stroke-width="32" stroke-linecap="round">
-      <line x1="40"  y1="-20" x2="40"  y2="137"/>
-      <line x1="84"  y1="-20" x2="84"  y2="167"/>
-      <line x1="128" y1="-20" x2="128" y2="197"/>
-      <line x1="172" y1="-20" x2="172" y2="167"/>
-      <line x1="216" y1="-20" x2="216" y2="137"/>
+    <g id="bars" stroke-width="32" stroke-linecap="round">
+      <line x1="40"  y1="-20" x2="40"  y2="137" stroke="#FF4757"/>
+      <line x1="84"  y1="-20" x2="84"  y2="167" stroke="#45EB8B"/>
+      <line x1="128" y1="-20" x2="128" y2="197" stroke="#3B9EFF"/>
+      <line x1="172" y1="-20" x2="172" y2="167" stroke="#45EB8B"/>
+      <line x1="216" y1="-20" x2="216" y2="137" stroke="#FF4757"/>
     </g>
   </defs>
 
   <g mask="url(#veil)">
-    <use href="#bars" filter="url(#soft)" opacity="0.75"/>
     <use href="#bars"/>
-    <!-- downward light leak under the eclipse arc -->
-    <circle cx="128" cy="-111" r="178" fill="none" stroke="url(#arcGlow)" stroke-width="12" filter="url(#glow)" opacity="0.95"/>
+    <!-- stronger, saturated downward light leak under the eclipse arc only -->
+    <circle cx="128" cy="-111" r="178" fill="none" stroke="url(#arcGlow)" stroke-width="24" filter="url(#glowWide)" opacity="0.9"/>
+    <circle cx="128" cy="-111" r="178" fill="none" stroke="url(#arcGlow)" stroke-width="12" filter="url(#glowCore)" opacity="1"/>
   </g>
-  <!-- crisp eclipse outline fading out at left/right edges -->
-  <circle cx="128" cy="-111" r="178" fill="none" stroke="url(#arcRim)" stroke-width="1.8"/>
+  <!-- saturated crisp eclipse outline fading out at left/right edges -->
+  <circle cx="128" cy="-111" r="178" fill="none" stroke="url(#arcRim)" stroke-width="2.2"/>
 </svg>

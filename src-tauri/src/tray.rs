@@ -280,11 +280,24 @@ fn build_status_icon(badge: TrayBadgeState) -> Image<'static> {
     // Geometry is authored on a 16-unit grid and rasterised at 32px with 4x4 supersampling.
     let size = 32usize;
     let mut rgba = vec![0u8; size * size * 4];
-    let (ar, ag, ab) = match badge {
-        TrayBadgeState::Normal => (94u8, 233u8, 181u8),     // Brand mint #5EE9B5
-        TrayBadgeState::Dimmed => (46u8, 230u8, 255u8),     // Bright cyan #2EE6FF
-        TrayBadgeState::Paused => (239u8, 68u8, 68u8),      // Red #EF4444
-        TrayBadgeState::RefreshDue => (245u8, 158u8, 11u8), // Amber #F59E0B
+    let bar_colors: [(u8, u8, u8); 5] = match badge {
+        // Symmetric OLED subpixel order: R G B G R
+        TrayBadgeState::Normal => [
+            (255, 71, 87),  // Red   #FF4757
+            (69, 235, 139), // Green #45EB8B
+            (59, 158, 255), // Blue  #3B9EFF
+            (69, 235, 139), // Green #45EB8B
+            (255, 71, 87),  // Red   #FF4757
+        ],
+        TrayBadgeState::Dimmed => [
+            (153, 43, 52),  // Dimmed Red
+            (41, 140, 83),  // Dimmed Green
+            (35, 94, 153),  // Dimmed Blue
+            (41, 140, 83),  // Dimmed Green
+            (153, 43, 52),  // Dimmed Red
+        ],
+        TrayBadgeState::Paused => [(239, 68, 68); 5],      // Red #EF4444
+        TrayBadgeState::RefreshDue => [(245, 158, 11); 5], // Amber #F59E0B
     };
 
     // (left edge, bottom) of each bar in grid units; bars are 2 wide with radius-1 caps.
@@ -293,12 +306,12 @@ fn build_status_icon(badge: TrayBadgeState) -> Image<'static> {
     const VEIL_CY: f32 = -9.5;
     const VEIL_R: f32 = 13.5;
 
-    let inside = |gx: f32, gy: f32| -> bool {
+    let hit_bar = |gx: f32, gy: f32| -> Option<usize> {
         let (vx, vy) = (gx - VEIL_CX, gy - VEIL_CY);
         if vx * vx + vy * vy <= VEIL_R * VEIL_R {
-            return false;
+            return None;
         }
-        BARS.iter().any(|&(left, bottom)| {
+        BARS.iter().position(|&(left, bottom)| {
             if gx < left || gx > left + 2.0 || gy > bottom {
                 return false;
             }
@@ -316,20 +329,25 @@ fn build_status_icon(badge: TrayBadgeState) -> Image<'static> {
     for y in 0..size {
         for x in 0..size {
             let mut hits = 0u32;
+            let (mut r_sum, mut g_sum, mut b_sum) = (0u32, 0u32, 0u32);
             for sy in 0..SS {
                 for sx in 0..SS {
                     let gx = (x as f32 + (sx as f32 + 0.5) / SS as f32) * scale;
                     let gy = (y as f32 + (sy as f32 + 0.5) / SS as f32) * scale;
-                    if inside(gx, gy) {
+                    if let Some(bar_idx) = hit_bar(gx, gy) {
+                        let (r, g, b) = bar_colors[bar_idx];
+                        r_sum += r as u32;
+                        g_sum += g as u32;
+                        b_sum += b as u32;
                         hits += 1;
                     }
                 }
             }
             if hits > 0 {
                 let idx = (y * size + x) * 4;
-                rgba[idx] = ar;
-                rgba[idx + 1] = ag;
-                rgba[idx + 2] = ab;
+                rgba[idx] = (r_sum / hits) as u8;
+                rgba[idx + 1] = (g_sum / hits) as u8;
+                rgba[idx + 2] = (b_sum / hits) as u8;
                 rgba[idx + 3] = (hits * 255 / (SS * SS) as u32) as u8;
             }
         }
