@@ -281,7 +281,7 @@ fn build_status_icon(badge: TrayBadgeState) -> Image<'static> {
     let size = 32usize;
     let mut rgba = vec![0u8; size * size * 4];
     let (ar, ag, ab) = match badge {
-        TrayBadgeState::Normal => (127u8, 216u8, 255u8),    // Brand light blue #7FD8FF
+        TrayBadgeState::Normal => (94u8, 233u8, 181u8),     // Brand mint #5EE9B5
         TrayBadgeState::Dimmed => (46u8, 230u8, 255u8),     // Bright cyan #2EE6FF
         TrayBadgeState::Paused => (239u8, 68u8, 68u8),      // Red #EF4444
         TrayBadgeState::RefreshDue => (245u8, 158u8, 11u8), // Amber #F59E0B

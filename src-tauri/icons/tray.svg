@@ -6,7 +6,7 @@
       <circle cx="8" cy="-9.5" r="13.5" fill="#000"/>
     </mask>
   </defs>
-  <g fill="#7FD8FF" mask="url(#veil)">
+  <g fill="#5EE9B5" mask="url(#veil)">
     <rect x="1"  y="0" width="2" height="9.5" rx="1"/>
     <rect x="4"  y="0" width="2" height="12.25" rx="1"/>
     <rect x="7"  y="0" width="2" height="15" rx="1"/>
@@ -14,4 +14,5 @@
     <rect x="13" y="0" width="2" height="9.5" rx="1"/>
   </g>
 </svg>
+
 

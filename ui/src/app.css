@@ -17,6 +17,10 @@ html, body, #app {
   font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
 }
 
+.font-brand {
+  font-family: "Bahnschrift", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+}
+
 /* Subtle OLED-friendly scrollbars */
 ::-webkit-scrollbar {
   width: 8px;

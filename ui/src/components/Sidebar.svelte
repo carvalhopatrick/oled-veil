@@ -41,13 +41,9 @@
 </script>
 
 <aside class="flex w-56 shrink-0 flex-col border-r border-white/7 bg-[#101217] p-3">
-  <div class="mb-5 flex items-center gap-2.5 px-2 pt-1">
-    <div class="flex h-7 w-7 items-center justify-center rounded-lg bg-[#14B8A6]/15 ring-1 ring-[#14B8A6]/40">
-      <div class="h-3 w-3 rounded-full bg-[#14B8A6] shadow-[0_0_10px_#14B8A6]"></div>
-    </div>
-    <div>
-      <div class="text-sm font-semibold tracking-tight text-zinc-100">OLED Veil</div>
-      <div class="text-[10px] uppercase tracking-wider text-zinc-500">Burn-In Guard</div>
+  <div class="mb-3 border-b border-white/7 px-3 pt-1.5 pb-4">
+    <div class="font-brand text-lg font-semibold uppercase tracking-[0.22em] whitespace-nowrap select-none">
+      <span class="text-zinc-100">OLED</span> <span class="text-[#2DD4BF]">VEIL</span>
     </div>
   </div>
 

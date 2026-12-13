@@ -18,7 +18,7 @@ The app is built around one monitor list: you pick which displays to protect in 
 - Gentle pre-dim option that dims partway a few seconds before the full dim timeout.
 - Configurable fade-in duration with a separate fast wake fade-out cap (120 ms by default).
 - Per-monitor mouse and keyboard activity tracking via Raw Input, so typing keeps the focused monitor awake without moving the mouse.
-- Media playback detection using Windows GSMTC and a WASAPI audio fallback. Audio-only players (Spotify, foobar2000, MusicBee, iTunes) are ignored. Browser audio without a GSMTC session requires 3 seconds of continuous audio before counting as video playback, so short notification sounds do not reset the idle timer or wake a dimmed screen.
+- Media playback detection using Windows GSMTC and a WASAPI audio fallback. Audio-only players (Spotify, foobar2000, etc.) are ignored. Browser audio without a GSMTC session requires 3 seconds of continuous audio before counting as video playback, so short notification sounds do not reset the idle timer or wake a dimmed screen.
 - Optional toggle to ignore system `ES_DISPLAY_REQUIRED` wake locks (useful if you run PowerToys Awake or similar tools).
 
 ### Browser toolbar and sidebar dimming
@@ -68,7 +68,7 @@ The app is built around one monitor list: you pick which displays to protect in 
 
 ## Requirements
 
-- Windows 10 (1903 or later) or Windows 11 (22H2 to 24H2+), x86_64
+- Windows 10/11, x86_64
 - Microsoft Edge WebView2 Runtime (pre-installed on Windows 11 and most Windows 10 installations; only used while the Settings window is open)
 
 ## Usage
@@ -107,14 +107,3 @@ npm run dev
 # Terminal 2 (repo root)
 cargo run --no-default-features
 ```
-
-## Non-goals
-
-The following are intentionally out of scope:
-- Sound alerts or audio chimes
-- Usage statistics, dimming analytics, or burn-in savings charts
-- Built-in auto-updater
-- Game profile switching (such as NVIDIA Profile Inspector `.nip` switching) or closing/relaunching apps on game launch
-- Per-feature monitor selectors or duplicated per-monitor settings tabs
-- Freeform lasso or polygon custom zones (rectangles and circles/ellipses only)
-- MSI/NSIS installers or `%APPDATA%` config directories
