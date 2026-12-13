@@ -4,7 +4,8 @@
   import Sidebar, { type NavSection } from './components/Sidebar.svelte';
   import MonitorsPage from './pages/MonitorsPage.svelte';
   import AutoDimPage from './pages/AutoDimPage.svelte';
-  import BrowserTaskbarPage from './pages/BrowserTaskbarPage.svelte';
+  import BrowserPage from './pages/BrowserPage.svelte';
+  import TaskbarDesktopPage from './pages/TaskbarDesktopPage.svelte';
   import ZonesPage from './pages/ZonesPage.svelte';
   import OledCarePage from './pages/OledCarePage.svelte';
   import PresetsRulesPage from './pages/PresetsRulesPage.svelte';
@@ -66,14 +67,21 @@
         {:else if activeSection === 'auto_dim'}
           <AutoDimPage
             {config}
+            {snapshot}
             onchange={handleConfigChange}
             onreset={() => api.resetSection('auto_dim')}
           />
-        {:else if activeSection === 'browser_taskbar'}
-          <BrowserTaskbarPage
+        {:else if activeSection === 'browser'}
+          <BrowserPage
             {config}
             onchange={handleConfigChange}
-            onreset={() => api.resetSection('browser_taskbar')}
+            onreset={() => api.resetSection('browser')}
+          />
+        {:else if activeSection === 'taskbar_desktop'}
+          <TaskbarDesktopPage
+            {config}
+            onchange={handleConfigChange}
+            onreset={() => api.resetSection('taskbar_desktop')}
           />
         {:else if activeSection === 'zones'}
           <ZonesPage

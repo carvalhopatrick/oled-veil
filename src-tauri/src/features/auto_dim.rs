@@ -30,10 +30,26 @@ pub struct AutoDimEngine {
     pub manual_blackout: bool,
     pub paused: bool,
     pub peek_active: bool,
+    test_preview_until_ms: u64,
     last_alphas: HashMap<String, u8>,
 }
 
 impl AutoDimEngine {
+    pub fn start_test_preview(&mut self, now_ms: u64, fade_in_ms: u32) {
+        self.test_preview_until_ms = now_ms
+            .saturating_add(3000)
+            .saturating_add((fade_in_ms as u64).min(2000));
+    }
+
+    pub fn is_test_preview_active(&self, now_ms: u64) -> bool {
+        now_ms < self.test_preview_until_ms
+    }
+
+    pub fn cancel_test_preview(&mut self) {
+        self.test_preview_until_ms = 0;
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn evaluate_monitor(
         &mut self,
         mon: &MonitorInfo,
@@ -43,6 +59,7 @@ impl AutoDimEngine {
         session_locked: bool,
         never_dim_on_mon: bool,
         preset: &EffectivePresetOverrides,
+        now_ms: u64,
     ) -> MonitorDimDecision {
         // Manual blackout / manual dim take precedence over idle automation (unless session locked)
         if !session_locked && !self.peek_active {
@@ -60,7 +77,7 @@ impl AutoDimEngine {
                     timeout_sec: 0,
                 };
             }
-            if self.manual_dim {
+            if self.manual_dim || self.is_test_preview_active(now_ms) {
                 let pct = self.effective_dim_percent(mon, cfg, preset);
                 let target = ((pct as f32) * 2.55).round().clamp(0.0, 255.0) as u8;
                 let prev = self.last_alphas.insert(mon.id.clone(), target).unwrap_or(0);
@@ -70,7 +87,11 @@ impl AutoDimEngine {
                     cfg.auto_dim.wake_fade_ms
                 };
                 return MonitorDimDecision {
-                    phase: DimPhase::ManualDim,
+                    phase: if self.manual_dim {
+                        DimPhase::ManualDim
+                    } else {
+                        DimPhase::Dimmed
+                    },
                     target_alpha: target,
                     fade_ms,
                     timeout_sec: 0,
@@ -240,38 +261,113 @@ mod tests {
         let preset = EffectivePresetOverrides::default();
 
         // SDR desktop_sec = 180, lead = 5 -> PreDim at 175s, Dimmed at 180s
-        let d_active =
-            engine.evaluate_monitor(&mon_sdr, &cfg, MonitorContext::Desktop, 174, false, false, &preset);
+        let d_active = engine.evaluate_monitor(
+            &mon_sdr,
+            &cfg,
+            MonitorContext::Desktop,
+            174,
+            false,
+            false,
+            &preset,
+            0,
+        );
         assert_eq!(d_active.phase, DimPhase::Active);
         assert_eq!(d_active.target_alpha, 0);
 
-        let d_pre =
-            engine.evaluate_monitor(&mon_sdr, &cfg, MonitorContext::Desktop, 175, false, false, &preset);
+        let d_pre = engine.evaluate_monitor(
+            &mon_sdr,
+            &cfg,
+            MonitorContext::Desktop,
+            175,
+            false,
+            false,
+            &preset,
+            0,
+        );
         assert_eq!(d_pre.phase, DimPhase::PreDim);
         assert!(d_pre.target_alpha > 0 && d_pre.target_alpha < 166);
         assert_eq!(d_pre.fade_ms, cfg.auto_dim.fade_in_ms);
 
-        let d_dim =
-            engine.evaluate_monitor(&mon_sdr, &cfg, MonitorContext::Desktop, 180, false, false, &preset);
+        let d_dim = engine.evaluate_monitor(
+            &mon_sdr,
+            &cfg,
+            MonitorContext::Desktop,
+            180,
+            false,
+            false,
+            &preset,
+            0,
+        );
         assert_eq!(d_dim.phase, DimPhase::Dimmed);
         assert_eq!(d_dim.target_alpha, (65.0f32 * 2.55).round() as u8);
 
         // MoviePlaying clears immediately with wake_fade_ms cap
-        let d_movie =
-            engine.evaluate_monitor(&mon_sdr, &cfg, MonitorContext::MoviePlaying, 300, false, false, &preset);
+        let d_movie = engine.evaluate_monitor(
+            &mon_sdr,
+            &cfg,
+            MonitorContext::MoviePlaying,
+            300,
+            false,
+            false,
+            &preset,
+            0,
+        );
         assert_eq!(d_movie.phase, DimPhase::Active);
         assert_eq!(d_movie.target_alpha, 0);
         assert_eq!(d_movie.fade_ms, cfg.auto_dim.wake_fade_ms);
 
         // HDR uses hdr profile (desktop_sec = 120, dim_percent = 75)
-        let d_hdr =
-            engine.evaluate_monitor(&mon_hdr, &cfg, MonitorContext::Desktop, 120, false, false, &preset);
+        let d_hdr = engine.evaluate_monitor(
+            &mon_hdr,
+            &cfg,
+            MonitorContext::Desktop,
+            120,
+            false,
+            false,
+            &preset,
+            0,
+        );
         assert_eq!(d_hdr.phase, DimPhase::Dimmed);
         assert_eq!(d_hdr.target_alpha, (75.0f32 * 2.55).round() as u8);
 
         // CompGame default timeout = 0 -> never dims
-        let d_comp =
-            engine.evaluate_monitor(&mon_sdr, &cfg, MonitorContext::CompGame, 9999, false, false, &preset);
+        let d_comp = engine.evaluate_monitor(
+            &mon_sdr,
+            &cfg,
+            MonitorContext::CompGame,
+            9999,
+            false,
+            false,
+            &preset,
+            0,
+        );
         assert_eq!(d_comp.phase, DimPhase::Active);
+
+        // Test preview dims even when idle_sec is 0 and expires cleanly after window
+        engine.start_test_preview(10_000, cfg.auto_dim.fade_in_ms);
+        let d_test = engine.evaluate_monitor(
+            &mon_sdr,
+            &cfg,
+            MonitorContext::Desktop,
+            0,
+            false,
+            false,
+            &preset,
+            10_500,
+        );
+        assert_eq!(d_test.phase, DimPhase::Dimmed);
+        assert_eq!(d_test.target_alpha, (65.0f32 * 2.55).round() as u8);
+        let d_after = engine.evaluate_monitor(
+            &mon_sdr,
+            &cfg,
+            MonitorContext::Desktop,
+            0,
+            false,
+            false,
+            &preset,
+            20_000,
+        );
+        assert_eq!(d_after.phase, DimPhase::Active);
+        assert_eq!(d_after.target_alpha, 0);
     }
 }

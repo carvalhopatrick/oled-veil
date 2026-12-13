@@ -598,15 +598,31 @@ impl AppConfig {
         let def = AppConfig::default();
         match section {
             "monitors" => self.monitors = def.monitors,
-            "auto_dim" => self.auto_dim = def.auto_dim,
+            "auto_dim" => {
+                self.auto_dim = def.auto_dim;
+                self.oled_care.long_idle_off_enabled = def.oled_care.long_idle_off_enabled;
+                self.oled_care.long_idle_off_min = def.oled_care.long_idle_off_min;
+            }
             "browser_taskbar" => {
                 self.browser = def.browser;
                 self.taskbar = def.taskbar;
             }
             "browser" => self.browser = def.browser,
             "taskbar" => self.taskbar = def.taskbar,
+            "taskbar_desktop" => {
+                self.taskbar = def.taskbar;
+                self.oled_care.hide_desktop_icons = def.oled_care.hide_desktop_icons;
+                self.oled_care.hide_cursor = def.oled_care.hide_cursor;
+                self.oled_care.desktop_cursor_idle_sec = def.oled_care.desktop_cursor_idle_sec;
+            }
             "zones" => self.zones = def.zones,
-            "oled_care" => self.oled_care = def.oled_care,
+            "oled_care" => {
+                self.oled_care.pixel_refresh_enabled = def.oled_care.pixel_refresh_enabled;
+                self.oled_care.pixel_refresh_days = def.oled_care.pixel_refresh_days;
+                self.oled_care.pixel_refresh_hours = def.oled_care.pixel_refresh_hours;
+                self.oled_care.pixel_refresh_minutes = def.oled_care.pixel_refresh_minutes;
+                self.oled_care.pixel_refresh_alert_style = def.oled_care.pixel_refresh_alert_style;
+            }
             "presets_rules" => {
                 self.presets = def.presets;
                 self.rules = def.rules;

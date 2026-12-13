@@ -4,7 +4,8 @@
   export type NavSection =
     | 'monitors'
     | 'auto_dim'
-    | 'browser_taskbar'
+    | 'browser'
+    | 'taskbar_desktop'
     | 'zones'
     | 'oled_care'
     | 'presets_rules'
@@ -20,7 +21,8 @@
   const items: { id: NavSection; label: string; badge?: string }[] = [
     { id: 'monitors', label: 'Monitors & Status' },
     { id: 'auto_dim', label: 'Auto-Dim' },
-    { id: 'browser_taskbar', label: 'Browser & Taskbar' },
+    { id: 'browser', label: 'Browser' },
+    { id: 'taskbar_desktop', label: 'Taskbar & Desktop' },
     { id: 'zones', label: 'Custom Zones' },
     { id: 'oled_care', label: 'OLED Care' },
     { id: 'presets_rules', label: 'Presets & Rules' },

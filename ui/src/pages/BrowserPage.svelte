@@ -32,8 +32,8 @@
 
 <div class="space-y-4">
   <SectionHeader
-    title="Browser & Taskbar"
-    subtitle="Dim static browser toolbars, vertical sidebars, and Windows taskbars on protected monitors."
+    title="Browser"
+    subtitle="Dim static browser toolbars and vertical sidebars on protected monitors."
     {onreset}
   />
 
@@ -222,72 +222,6 @@
           {/each}
         </div>
       {/if}
-    </div>
-  </div>
-
-  <!-- Taskbar Protection Card -->
-  <div class="space-y-4 rounded-xl border border-white/7 bg-[#151820] p-4">
-    <div class="flex items-center justify-between gap-4">
-      <div>
-        <h2 class="text-sm font-medium text-zinc-100">Taskbar Protection</h2>
-        <p class="text-xs text-zinc-500">Applies to taskbars on protected monitors</p>
-      </div>
-      <Toggle
-        checked={config.taskbar.dim_enabled}
-        onchange={(v) => patch((c) => (c.taskbar.dim_enabled = v))}
-      />
-    </div>
-
-    <div class="flex items-center justify-between gap-4">
-      <span class="text-sm text-zinc-200">Dim Style</span>
-      <div class="inline-flex rounded-lg border border-white/10 bg-[#0B0C0F] p-0.5">
-        <button
-          type="button"
-          onclick={() => patch((c) => (c.taskbar.style = 'darken'))}
-          class="rounded-md px-3 py-1 text-xs font-medium {config.taskbar.style === 'darken'
-            ? 'bg-[#14B8A6]/20 text-[#2DD4BF]'
-            : 'text-zinc-400'}"
-        >
-          Darken
-        </button>
-        <button
-          type="button"
-          onclick={() => patch((c) => (c.taskbar.style = 'transparent'))}
-          class="rounded-md px-3 py-1 text-xs font-medium {config.taskbar.style === 'transparent'
-            ? 'bg-[#14B8A6]/20 text-[#2DD4BF]'
-            : 'text-zinc-400'}"
-        >
-          Transparent
-        </button>
-      </div>
-    </div>
-
-    <Slider
-      label="Taskbar Dim Level"
-      layout="inline"
-      value={config.taskbar.dim_percent}
-      min={0}
-      max={100}
-      onchange={(v) => patch((c) => (c.taskbar.dim_percent = v))}
-    />
-
-    <div class="flex items-center justify-between gap-4 border-t border-white/7 pt-3">
-      <span class="text-sm text-zinc-200">Undim on hover</span>
-      <Toggle
-        checked={config.taskbar.undim_on_hover}
-        onchange={(v) => patch((c) => (c.taskbar.undim_on_hover = v))}
-      />
-    </div>
-
-    <div class="flex items-center justify-between gap-4 border-t border-white/7 pt-3">
-      <div>
-        <div class="text-sm text-zinc-200">Auto-hide Windows taskbar</div>
-        <div class="text-xs text-zinc-500">Note: Windows taskbar auto-hide is a system-wide setting</div>
-      </div>
-      <Toggle
-        checked={config.taskbar.auto_hide}
-        onchange={(v) => patch((c) => (c.taskbar.auto_hide = v))}
-      />
     </div>
   </div>
 </div>

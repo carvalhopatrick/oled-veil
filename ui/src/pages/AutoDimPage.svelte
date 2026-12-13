@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { AppConfig } from '../api/veil';
+  import { api, type AppConfig, type LiveSnapshot } from '../api/veil';
   import DurationInput from '../components/DurationInput.svelte';
   import SectionHeader from '../components/SectionHeader.svelte';
   import Slider from '../components/Slider.svelte';
@@ -7,10 +7,11 @@
 
   interface Props {
     config: AppConfig;
+    snapshot: LiveSnapshot | null;
     onchange: (cfg: AppConfig) => void;
     onreset: () => void;
   }
-  let { config, onchange, onreset }: Props = $props();
+  let { config, snapshot, onchange, onreset }: Props = $props();
   let tab = $state<'sdr' | 'hdr'>('sdr');
 
   function patch(mutator: (c: AppConfig) => void) {
@@ -20,25 +21,46 @@
   }
 
   let activeProfile = $derived(tab === 'hdr' ? config.auto_dim.hdr : config.auto_dim.sdr);
+
+  let connectedCount = $derived((snapshot?.monitors ?? []).filter((m) => m.connected).length);
+  let protectedConnectedCount = $derived(
+    (snapshot?.monitors ?? []).filter((m) => m.connected && m.protected).length
+  );
+
+  let scopeSummary = $derived.by(() => {
+    if (connectedCount > 0 && protectedConnectedCount >= connectedCount) {
+      return 'Uses Windows Display Sleep (all monitors protected)';
+    }
+    return `Uses DDC/CI per-monitor off + blackout fallback (${protectedConnectedCount} of ${connectedCount} monitors protected)`;
+  });
 </script>
 
 <div class="space-y-4">
   <SectionHeader
     title="Auto-Dim"
-    subtitle="Independent per-monitor idle dimming across Desktop, Games, and Video contexts."
+    subtitle="Independent per-monitor idle dimming and long-idle display sleep across Desktop, Games, and Video contexts."
     {onreset}
   />
 
   <!-- Master Toggle -->
-  <div class="flex items-center justify-between gap-4 rounded-xl border border-white/7 bg-[#151820] p-4">
+  <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/7 bg-[#151820] p-4">
     <div>
       <div class="text-sm font-medium text-zinc-100">Enable Auto-Dim</div>
       <div class="text-xs text-zinc-500">Automatically dim idle protected monitors</div>
     </div>
-    <Toggle
-      checked={config.auto_dim.enabled}
-      onchange={(v) => patch((c) => (c.auto_dim.enabled = v))}
-    />
+    <div class="flex items-center gap-3">
+      <button
+        type="button"
+        onclick={() => api.testAutoDim()}
+        class="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/10"
+      >
+        Test
+      </button>
+      <Toggle
+        checked={config.auto_dim.enabled}
+        onchange={(v) => patch((c) => (c.auto_dim.enabled = v))}
+      />
+    </div>
   </div>
 
   <!-- SDR / HDR Profile Card -->
@@ -79,40 +101,18 @@
       </div>
     </div>
 
-    <div class="flex flex-col gap-2.5 @md:flex-row @md:items-center @md:justify-between @md:gap-4">
-      <div class="text-sm text-zinc-200">Dim Level</div>
-      <div class="flex flex-wrap items-center gap-3">
-        <input
-          type="range"
-          min={0}
-          max={100}
-          value={activeProfile.dim_percent}
-          oninput={(e) =>
-            patch((c) => {
-              const v = Number((e.currentTarget as HTMLInputElement).value);
-              if (tab === 'hdr') c.auto_dim.hdr.dim_percent = v;
-              else c.auto_dim.sdr.dim_percent = v;
-            })}
-          class="h-1.5 w-44 cursor-pointer appearance-none rounded-lg bg-white/10 @lg:w-52"
-        />
-        <span class="min-w-14 shrink-0 rounded bg-white/5 px-2 py-0.5 text-center font-mono text-xs tabular-nums text-[#2DD4BF]">
-          {activeProfile.dim_percent}%
-        </span>
-        <button
-          type="button"
-          onclick={() =>
-            patch((c) => {
-              const p = tab === 'hdr' ? c.auto_dim.hdr : c.auto_dim.sdr;
-              p.dim_percent = p.dim_percent === 100 ? 65 : 100;
-            })}
-          class="shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium transition {activeProfile.dim_percent === 100
-            ? 'border-[#14B8A6] bg-[#14B8A6]/20 text-[#2DD4BF]'
-            : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10'}"
-        >
-          Blackout (100%)
-        </button>
-      </div>
-    </div>
+    <Slider
+      label="Dim Level"
+      layout="inline"
+      value={activeProfile.dim_percent}
+      min={0}
+      max={100}
+      onchange={(v) =>
+        patch((c) => {
+          if (tab === 'hdr') c.auto_dim.hdr.dim_percent = v;
+          else c.auto_dim.sdr.dim_percent = v;
+        })}
+    />
 
     <div class="grid grid-cols-1 gap-3 @md:grid-cols-2">
       <DurationInput
@@ -209,6 +209,39 @@
         />
       </div>
     {/if}
+  </div>
+
+  <!-- Long-Idle Display Off -->
+  <div class="space-y-4 rounded-xl border border-white/7 bg-[#151820] p-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-sm font-medium text-zinc-200">Long-Idle Display Off</h2>
+        <p class="mt-0.5 text-xs text-[#2DD4BF]">{scopeSummary}</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <button
+          type="button"
+          onclick={() => api.testLongIdle()}
+          class="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/10"
+        >
+          Test
+        </button>
+        <Toggle
+          checked={config.oled_care.long_idle_off_enabled}
+          onchange={(v) => patch((c) => (c.oled_care.long_idle_off_enabled = v))}
+        />
+      </div>
+    </div>
+
+    <Slider
+      label="Global Idle Delay"
+      layout="inline"
+      value={config.oled_care.long_idle_off_min}
+      min={1}
+      max={120}
+      unit=" min"
+      onchange={(v) => patch((c) => (c.oled_care.long_idle_off_min = v))}
+    />
   </div>
 
   <!-- Behavior & Compatibility -->

@@ -126,6 +126,20 @@ impl PixelRefreshTracker {
         state.last_pixel_refresh_utc = chrono::Utc::now().to_rfc3339();
         self.reminded_this_cycle = false;
     }
+
+    pub fn trigger_test(&self, cfg: &AppConfig, state: &RuntimeState, win32: &Win32Handle) {
+        let label = Self::format_elapsed(state);
+        match cfg.oled_care.pixel_refresh_alert_style {
+            AlertStyle::Toast => {
+                send_silent_toast(&label);
+            }
+            AlertStyle::Popup => {
+                win32.send(Win32Cmd::ShowPixelRefreshPopup {
+                    elapsed_label: label,
+                });
+            }
+        }
+    }
 }
 
 fn ensure_aumid_registered() {

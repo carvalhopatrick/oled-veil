@@ -102,8 +102,10 @@ pub enum EngineCmd {
     ToggleHdr,
     PinPreset(Option<String>),
     MarkPixelRefreshed,
+    TestAutoDim,
     TestBrowserDim,
     TestLongIdle,
+    TestPixelRefresh,
     LaunchZoneEditor,
     IdentifyMonitors,
     RestoreEmergency,
@@ -453,11 +455,20 @@ fn run_engine_loop(
                     pixel_refresh.mark_refreshed(&mut st);
                     let _ = save_state_to(&dir, &st);
                 }
+                EngineCmd::TestAutoDim => {
+                    let fade_ms = shared.config.read().auto_dim.fade_in_ms;
+                    auto_dim.start_test_preview(now_ms, fade_ms);
+                }
                 EngineCmd::TestBrowserDim => {
                     browser_dim.start_test_preview(now_ms);
                 }
                 EngineCmd::TestLongIdle => {
                     long_idle.trigger_test();
+                }
+                EngineCmd::TestPixelRefresh => {
+                    let cfg = shared.config.read();
+                    let st = shared.runtime_state.read();
+                    pixel_refresh.trigger_test(&cfg, &st, &win32);
                 }
                 EngineCmd::LaunchZoneEditor => {
                     let cfg = shared.config.read();
@@ -526,6 +537,7 @@ fn run_engine_loop(
                     auto_dim.manual_dim = false;
                     auto_dim.manual_blackout = false;
                     auto_dim.peek_active = false;
+                    auto_dim.cancel_test_preview();
                     let _ = save_state_to(&dir, &st);
                 }
                 EngineCmd::ResetSection(section) => {
@@ -718,6 +730,7 @@ fn run_engine_loop(
                     session_locked,
                     never_dim_on_mon,
                     &preset_overrides,
+                    now_ms,
                 );
                 let dimmed_now = decision.target_alpha > 0;
                 activity.set_monitor_dimmed_anchor(&mon.id, dimmed_now, cursor_xy);

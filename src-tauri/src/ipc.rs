@@ -142,6 +142,11 @@ pub fn action_mark_pixel_refreshed(state: State<'_, IpcState>) {
 }
 
 #[tauri::command]
+pub fn action_test_auto_dim(state: State<'_, IpcState>) {
+    let _ = state.engine_tx.send(EngineCmd::TestAutoDim);
+}
+
+#[tauri::command]
 pub fn action_test_browser_dim(state: State<'_, IpcState>) {
     let _ = state.engine_tx.send(EngineCmd::TestBrowserDim);
 }
@@ -149,6 +154,11 @@ pub fn action_test_browser_dim(state: State<'_, IpcState>) {
 #[tauri::command]
 pub fn action_test_long_idle(state: State<'_, IpcState>) {
     let _ = state.engine_tx.send(EngineCmd::TestLongIdle);
+}
+
+#[tauri::command]
+pub fn action_test_pixel_refresh(state: State<'_, IpcState>) {
+    let _ = state.engine_tx.send(EngineCmd::TestPixelRefresh);
 }
 
 #[tauri::command]
