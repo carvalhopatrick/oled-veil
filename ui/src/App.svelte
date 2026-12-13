@@ -54,51 +54,55 @@
       <div class="flex h-full items-center justify-center text-sm text-zinc-500">
         Loading OLED Veil configuration…
       </div>
-    {:else if activeSection === 'monitors'}
-      <MonitorsPage
-        {config}
-        {snapshot}
-        onchange={handleConfigChange}
-        onreset={() => api.resetSection('monitors')}
-      />
-    {:else if activeSection === 'auto_dim'}
-      <AutoDimPage
-        {config}
-        onchange={handleConfigChange}
-        onreset={() => api.resetSection('auto_dim')}
-      />
-    {:else if activeSection === 'browser_taskbar'}
-      <BrowserTaskbarPage
-        {config}
-        onchange={handleConfigChange}
-        onreset={() => api.resetSection('browser_taskbar')}
-      />
-    {:else if activeSection === 'zones'}
-      <ZonesPage
-        {config}
-        onchange={handleConfigChange}
-        onreset={() => api.resetSection('zones')}
-      />
-    {:else if activeSection === 'oled_care'}
-      <OledCarePage
-        {config}
-        {snapshot}
-        onchange={handleConfigChange}
-        onreset={() => api.resetSection('oled_care')}
-      />
-    {:else if activeSection === 'presets_rules'}
-      <PresetsRulesPage
-        {config}
-        {snapshot}
-        onchange={handleConfigChange}
-        onreset={() => api.resetSection('presets_rules')}
-      />
-    {:else if activeSection === 'hotkeys_system'}
-      <HotkeysSystemPage
-        {config}
-        onchange={handleConfigChange}
-        onreset={() => api.resetSection('hotkeys_system')}
-      />
+    {:else}
+      <div class="@container mx-auto w-full {activeSection === 'zones' ? 'max-w-5xl' : 'max-w-4xl'}">
+        {#if activeSection === 'monitors'}
+          <MonitorsPage
+            {config}
+            {snapshot}
+            onchange={handleConfigChange}
+            onreset={() => api.resetSection('monitors')}
+          />
+        {:else if activeSection === 'auto_dim'}
+          <AutoDimPage
+            {config}
+            onchange={handleConfigChange}
+            onreset={() => api.resetSection('auto_dim')}
+          />
+        {:else if activeSection === 'browser_taskbar'}
+          <BrowserTaskbarPage
+            {config}
+            onchange={handleConfigChange}
+            onreset={() => api.resetSection('browser_taskbar')}
+          />
+        {:else if activeSection === 'zones'}
+          <ZonesPage
+            {config}
+            onchange={handleConfigChange}
+            onreset={() => api.resetSection('zones')}
+          />
+        {:else if activeSection === 'oled_care'}
+          <OledCarePage
+            {config}
+            {snapshot}
+            onchange={handleConfigChange}
+            onreset={() => api.resetSection('oled_care')}
+          />
+        {:else if activeSection === 'presets_rules'}
+          <PresetsRulesPage
+            {config}
+            {snapshot}
+            onchange={handleConfigChange}
+            onreset={() => api.resetSection('presets_rules')}
+          />
+        {:else if activeSection === 'hotkeys_system'}
+          <HotkeysSystemPage
+            {config}
+            onchange={handleConfigChange}
+            onreset={() => api.resetSection('hotkeys_system')}
+          />
+        {/if}
+      </div>
     {/if}
   </main>
 </div>

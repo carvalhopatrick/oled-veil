@@ -66,7 +66,7 @@
   <div class="space-y-4 rounded-xl border border-white/7 bg-[#151820] p-4">
     <h2 class="text-sm font-medium text-zinc-200">System & Portability</h2>
 
-    <div class="flex items-center justify-between">
+    <div class="flex items-center justify-between gap-4">
       <div>
         <div class="text-sm text-zinc-200">Start with Windows</div>
         <div class="text-xs text-zinc-500">Registers portable executable in HKCU\...\Run</div>
@@ -77,7 +77,7 @@
       />
     </div>
 
-    <div class="flex items-center justify-between border-t border-white/7 pt-3">
+    <div class="flex items-center justify-between gap-4 border-t border-white/7 pt-3">
       <div>
         <div class="text-sm text-zinc-200">Hide Tray Icon</div>
         <div class="text-xs text-zinc-500">
@@ -93,7 +93,7 @@
       />
     </div>
 
-    <div class="flex items-center justify-between border-t border-white/7 pt-3">
+    <div class="flex items-center justify-between gap-4 border-t border-white/7 pt-3">
       <div>
         <div class="text-sm text-zinc-200">Debug Logging</div>
         <div class="text-xs text-zinc-500">Writes rotating oled-veil.log beside oled-veil.exe</div>

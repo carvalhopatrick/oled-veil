@@ -51,7 +51,7 @@
   <div class="space-y-4 rounded-xl border border-white/7 bg-[#151820] p-4">
     <h2 class="text-sm font-medium text-zinc-200">Desktop Icons & Cursor</h2>
 
-    <div class="flex items-center justify-between">
+    <div class="flex items-center justify-between gap-4">
       <div>
         <div class="text-sm text-zinc-200">Hide desktop icons on idle</div>
         <div class="text-xs text-zinc-500">
@@ -64,7 +64,7 @@
       />
     </div>
 
-    <div class="flex items-center justify-between border-t border-white/7 pt-3">
+    <div class="flex items-center justify-between gap-4 border-t border-white/7 pt-3">
       <div>
         <div class="text-sm text-zinc-200">Hide mouse cursor on idle</div>
         <div class="text-xs text-zinc-500">
@@ -80,6 +80,7 @@
     <div class="border-t border-white/7 pt-3">
       <Slider
         label="Desktop & Cursor Idle Delay"
+        layout="inline"
         value={config.oled_care.desktop_cursor_idle_sec}
         min={0}
         max={120}
@@ -114,6 +115,7 @@
 
     <Slider
       label="Global Idle Delay"
+      layout="inline"
       value={config.oled_care.long_idle_off_min}
       min={1}
       max={120}
@@ -124,7 +126,7 @@
 
   <!-- Pixel Refresh Reminder -->
   <div class="space-y-4 rounded-xl border border-white/7 bg-[#151820] p-4">
-    <div class="flex items-center justify-between">
+    <div class="flex items-center justify-between gap-4">
       <div>
         <h2 class="text-sm font-medium text-zinc-200">Pixel Refresh Reminder</h2>
         <p class="text-xs text-zinc-500">
@@ -155,46 +157,52 @@
       </div>
     </div>
 
-    <div class="grid grid-cols-3 gap-3 text-xs">
-      <label class="space-y-1 text-zinc-400">
-        <span>Days</span>
-        <input
-          type="number"
-          min="0"
-          max="30"
-          value={config.oled_care.pixel_refresh_days}
-          oninput={(e) =>
-            patch((c) => (c.oled_care.pixel_refresh_days = Number((e.currentTarget as HTMLInputElement).value)))}
-          class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2.5 py-1.5 text-zinc-100"
-        />
-      </label>
-      <label class="space-y-1 text-zinc-400">
-        <span>Hours</span>
-        <input
-          type="number"
-          min="0"
-          max="23"
-          value={config.oled_care.pixel_refresh_hours}
-          oninput={(e) =>
-            patch((c) => (c.oled_care.pixel_refresh_hours = Number((e.currentTarget as HTMLInputElement).value)))}
-          class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2.5 py-1.5 text-zinc-100"
-        />
-      </label>
-      <label class="space-y-1 text-zinc-400">
-        <span>Minutes</span>
-        <input
-          type="number"
-          min="0"
-          max="59"
-          value={config.oled_care.pixel_refresh_minutes}
-          oninput={(e) =>
-            patch((c) => (c.oled_care.pixel_refresh_minutes = Number((e.currentTarget as HTMLInputElement).value)))}
-          class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2.5 py-1.5 text-zinc-100"
-        />
-      </label>
+    <div class="flex flex-col gap-2.5 @md:flex-row @md:items-center @md:justify-between @md:gap-4">
+      <div class="min-w-0">
+        <div class="text-sm text-zinc-200">Reminder Interval</div>
+        <div class="text-xs text-zinc-500">Alert after cumulative protected screen-on time</div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="flex w-20 items-center gap-1 rounded border border-white/10 bg-[#0B0C0F] px-2 py-1">
+          <input
+            type="number"
+            min="0"
+            max="30"
+            value={config.oled_care.pixel_refresh_days}
+            oninput={(e) =>
+              patch((c) => (c.oled_care.pixel_refresh_days = Number((e.currentTarget as HTMLInputElement).value)))}
+            class="w-full bg-transparent text-right text-sm tabular-nums text-zinc-100 focus:outline-none"
+          />
+          <span class="text-xs text-zinc-500">d</span>
+        </label>
+        <label class="flex w-20 items-center gap-1 rounded border border-white/10 bg-[#0B0C0F] px-2 py-1">
+          <input
+            type="number"
+            min="0"
+            max="23"
+            value={config.oled_care.pixel_refresh_hours}
+            oninput={(e) =>
+              patch((c) => (c.oled_care.pixel_refresh_hours = Number((e.currentTarget as HTMLInputElement).value)))}
+            class="w-full bg-transparent text-right text-sm tabular-nums text-zinc-100 focus:outline-none"
+          />
+          <span class="text-xs text-zinc-500">h</span>
+        </label>
+        <label class="flex w-20 items-center gap-1 rounded border border-white/10 bg-[#0B0C0F] px-2 py-1">
+          <input
+            type="number"
+            min="0"
+            max="59"
+            value={config.oled_care.pixel_refresh_minutes}
+            oninput={(e) =>
+              patch((c) => (c.oled_care.pixel_refresh_minutes = Number((e.currentTarget as HTMLInputElement).value)))}
+            class="w-full bg-transparent text-right text-sm tabular-nums text-zinc-100 focus:outline-none"
+          />
+          <span class="text-xs text-zinc-500">m</span>
+        </label>
+      </div>
     </div>
 
-    <div class="flex items-center justify-between border-t border-white/7 pt-3">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-t border-white/7 pt-3">
       <span class="text-sm text-zinc-200">Alert Style (silent, no sound)</span>
       <div class="inline-flex rounded-lg border border-white/10 bg-[#0B0C0F] p-0.5">
         <button

@@ -30,7 +30,7 @@
   />
 
   <!-- Master Toggle -->
-  <div class="flex items-center justify-between rounded-xl border border-white/7 bg-[#151820] p-4">
+  <div class="flex items-center justify-between gap-4 rounded-xl border border-white/7 bg-[#151820] p-4">
     <div>
       <div class="text-sm font-medium text-zinc-100">Enable Auto-Dim</div>
       <div class="text-xs text-zinc-500">Automatically dim idle protected monitors</div>
@@ -79,36 +79,42 @@
       </div>
     </div>
 
-    <div class="flex items-end gap-4">
-      <div class="flex-1">
-        <Slider
-          label="Dim Level"
-          value={activeProfile.dim_percent}
+    <div class="flex flex-col gap-2.5 @md:flex-row @md:items-center @md:justify-between @md:gap-4">
+      <div class="text-sm text-zinc-200">Dim Level</div>
+      <div class="flex flex-wrap items-center gap-3">
+        <input
+          type="range"
           min={0}
           max={100}
-          onchange={(v) =>
+          value={activeProfile.dim_percent}
+          oninput={(e) =>
             patch((c) => {
+              const v = Number((e.currentTarget as HTMLInputElement).value);
               if (tab === 'hdr') c.auto_dim.hdr.dim_percent = v;
               else c.auto_dim.sdr.dim_percent = v;
             })}
+          class="h-1.5 w-44 cursor-pointer appearance-none rounded-lg bg-white/10 @lg:w-52"
         />
+        <span class="min-w-14 shrink-0 rounded bg-white/5 px-2 py-0.5 text-center font-mono text-xs tabular-nums text-[#2DD4BF]">
+          {activeProfile.dim_percent}%
+        </span>
+        <button
+          type="button"
+          onclick={() =>
+            patch((c) => {
+              const p = tab === 'hdr' ? c.auto_dim.hdr : c.auto_dim.sdr;
+              p.dim_percent = p.dim_percent === 100 ? 65 : 100;
+            })}
+          class="shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium transition {activeProfile.dim_percent === 100
+            ? 'border-[#14B8A6] bg-[#14B8A6]/20 text-[#2DD4BF]'
+            : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10'}"
+        >
+          Blackout (100%)
+        </button>
       </div>
-      <button
-        type="button"
-        onclick={() =>
-          patch((c) => {
-            const p = tab === 'hdr' ? c.auto_dim.hdr : c.auto_dim.sdr;
-            p.dim_percent = p.dim_percent === 100 ? 65 : 100;
-          })}
-        class="mb-0.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition {activeProfile.dim_percent === 100
-          ? 'border-[#14B8A6] bg-[#14B8A6]/20 text-[#2DD4BF]'
-          : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10'}"
-      >
-        Blackout (100%)
-      </button>
     </div>
 
-    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+    <div class="grid grid-cols-1 gap-3 @md:grid-cols-2">
       <DurationInput
         label="Desktop"
         seconds={activeProfile.desktop_sec}
@@ -151,7 +157,7 @@
   <!-- Transitions & Pre-Dim -->
   <div class="space-y-4 rounded-xl border border-white/7 bg-[#151820] p-4">
     <h2 class="text-sm font-medium text-zinc-200">Transitions & Pre-Dim</h2>
-    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+    <div class="grid grid-cols-1 gap-4 @md:grid-cols-2">
       <Slider
         label="Fade-In Speed"
         value={config.auto_dim.fade_in_ms}
@@ -172,7 +178,7 @@
       />
     </div>
 
-    <div class="flex items-center justify-between border-t border-white/7 pt-3">
+    <div class="flex items-center justify-between gap-4 border-t border-white/7 pt-3">
       <div>
         <div class="text-sm text-zinc-200">Gentle Pre-Dim</div>
         <div class="text-xs text-zinc-500">Subtle heads-up dim before full timeout</div>
@@ -184,7 +190,7 @@
     </div>
 
     {#if config.auto_dim.gentle_pre_dim_enabled}
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div class="grid grid-cols-1 gap-4 @md:grid-cols-2">
         <Slider
           label="Pre-Dim Lead Time"
           value={config.auto_dim.gentle_pre_dim_lead_sec}
@@ -208,7 +214,7 @@
   <!-- Behavior & Compatibility -->
   <div class="space-y-3 rounded-xl border border-white/7 bg-[#151820] p-4">
     <h2 class="text-sm font-medium text-zinc-200">Behavior & Compatibility</h2>
-    <div class="flex items-center justify-between">
+    <div class="flex items-center justify-between gap-4">
       <div>
         <div class="text-sm text-zinc-200">Wake all protected monitors together</div>
         <div class="text-xs text-zinc-500">Any input on one protected monitor wakes all of them</div>
@@ -218,7 +224,7 @@
         onchange={(v) => patch((c) => (c.auto_dim.wake_all_together = v))}
       />
     </div>
-    <div class="flex items-center justify-between border-t border-white/7 pt-3">
+    <div class="flex items-center justify-between gap-4 border-t border-white/7 pt-3">
       <div>
         <div class="text-sm text-zinc-200">Click or key only wake</div>
         <div class="text-xs text-zinc-500">Mouse movement reveals cursor for 2s; click or keypress wakes</div>
@@ -228,7 +234,7 @@
         onchange={(v) => patch((c) => (c.auto_dim.click_only_wake = v))}
       />
     </div>
-    <div class="flex items-center justify-between border-t border-white/7 pt-3">
+    <div class="flex items-center justify-between gap-4 border-t border-white/7 pt-3">
       <div>
         <div class="text-sm text-zinc-200">Ignore keep-awake display requests (PowerToys Awake, etc.)</div>
         <div class="text-xs text-zinc-500">

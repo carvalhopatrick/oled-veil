@@ -121,9 +121,9 @@
     </button>
   </div>
 
-  <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
+  <div class="grid grid-cols-1 gap-4 @xl:grid-cols-12">
     <!-- Left: Apps & Zone list -->
-    <div class="space-y-3 rounded-xl border border-white/7 bg-[#151820] p-3 lg:col-span-5">
+    <div class="space-y-3 rounded-xl border border-white/7 bg-[#151820] p-3 @xl:col-span-5">
       <div class="flex items-center justify-between">
         <span class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Apps</span>
         <button
@@ -208,13 +208,13 @@
     </div>
 
     <!-- Right: Selected Zone Properties -->
-    <div class="space-y-4 rounded-xl border border-white/7 bg-[#151820] p-4 lg:col-span-7">
+    <div class="space-y-4 rounded-xl border border-white/7 bg-[#151820] p-4 @xl:col-span-7">
       {#if selectedApp && selectedZone}
         <div class="space-y-3 border-b border-white/7 pb-3">
           <div class="text-xs font-semibold uppercase tracking-wider text-zinc-400">
             App Settings ({selectedApp.exe})
           </div>
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-1 gap-3 @sm:grid-cols-2">
             <Slider
               label="Dim Level"
               value={selectedApp.dim_percent}
@@ -235,7 +235,7 @@
         </div>
 
         <div class="space-y-3">
-          <div class="flex items-center justify-between">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <input
               type="text"
               value={selectedZone.name}
@@ -245,7 +245,7 @@
                     (c.zones.apps[selectedAppIdx].items[selectedZoneIdx].name =
                       (e.currentTarget as HTMLInputElement).value)
                 )}
-              class="rounded border border-white/10 bg-[#0B0C0F] px-2.5 py-1 text-sm font-medium text-zinc-100"
+              class="w-48 max-w-full rounded border border-white/10 bg-[#0B0C0F] px-2.5 py-1 text-sm font-medium text-zinc-100"
             />
             <div class="flex items-center gap-2">
               <div class="inline-flex rounded-lg border border-white/10 bg-[#0B0C0F] p-0.5">
@@ -290,7 +290,7 @@
             </div>
           </div>
 
-          <div class="grid grid-cols-4 gap-2 text-xs">
+          <div class="grid max-w-md grid-cols-2 gap-2 text-xs @sm:grid-cols-4">
             <label class="space-y-1 text-zinc-400">
               <span>X (0..1)</span>
               <input
@@ -304,7 +304,7 @@
                         (e.currentTarget as HTMLInputElement).value
                       ))
                   )}
-                class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 text-zinc-100"
+                class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 tabular-nums text-zinc-100"
               />
             </label>
             <label class="space-y-1 text-zinc-400">
@@ -320,7 +320,7 @@
                         (e.currentTarget as HTMLInputElement).value
                       ))
                   )}
-                class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 text-zinc-100"
+                class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 tabular-nums text-zinc-100"
               />
             </label>
             <label class="space-y-1 text-zinc-400">
@@ -336,7 +336,7 @@
                         (e.currentTarget as HTMLInputElement).value
                       ))
                   )}
-                class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 text-zinc-100"
+                class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 tabular-nums text-zinc-100"
               />
             </label>
             <label class="space-y-1 text-zinc-400">
@@ -352,12 +352,12 @@
                         (e.currentTarget as HTMLInputElement).value
                       ))
                   )}
-                class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 text-zinc-100"
+                class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 tabular-nums text-zinc-100"
               />
             </label>
           </div>
 
-          <div class="flex items-center justify-between pt-1">
+          <div class="flex items-center justify-between gap-4 pt-1">
             <span class="text-sm text-zinc-200">Invert (dim entire window except this zone)</span>
             <Toggle
               checked={selectedZone.invert}
@@ -368,7 +368,7 @@
 
           {#if selectedZone.shape === 'rect'}
             <div class="space-y-2 border-t border-white/7 pt-2">
-              <div class="flex items-center justify-between">
+              <div class="flex items-center justify-between gap-4">
                 <div>
                   <div class="text-sm text-zinc-200">Edge Pinning (100% DPI px)</div>
                   <div class="text-[11px] text-zinc-500">Fixed pixel offsets from window edges</div>
@@ -380,7 +380,7 @@
                 />
               </div>
               {#if selectedZone.pinned}
-                <div class="grid grid-cols-4 gap-2 text-xs">
+                <div class="grid max-w-md grid-cols-2 gap-2 text-xs @sm:grid-cols-4">
                   <label class="space-y-1 text-zinc-400">
                     <span>Left</span>
                     <input
@@ -393,7 +393,7 @@
                               (e.currentTarget as HTMLInputElement).value
                             ))
                         )}
-                      class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 text-zinc-100"
+                      class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 tabular-nums text-zinc-100"
                     />
                   </label>
                   <label class="space-y-1 text-zinc-400">
@@ -408,7 +408,7 @@
                               (e.currentTarget as HTMLInputElement).value
                             ))
                         )}
-                      class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 text-zinc-100"
+                      class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 tabular-nums text-zinc-100"
                     />
                   </label>
                   <label class="space-y-1 text-zinc-400">
@@ -423,7 +423,7 @@
                               (e.currentTarget as HTMLInputElement).value
                             ))
                         )}
-                      class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 text-zinc-100"
+                      class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 tabular-nums text-zinc-100"
                     />
                   </label>
                   <label class="space-y-1 text-zinc-400">
@@ -437,7 +437,7 @@
                             (c.zones.apps[selectedAppIdx].items[selectedZoneIdx].pin_bottom =
                               Number((e.currentTarget as HTMLInputElement).value))
                         )}
-                      class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 text-zinc-100"
+                      class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 tabular-nums text-zinc-100"
                     />
                   </label>
                 </div>
@@ -447,7 +447,7 @@
 
           <div class="space-y-1.5 border-t border-white/7 pt-2">
             <div class="text-xs text-zinc-400">Edge Expand (px at 100% DPI)</div>
-            <div class="grid grid-cols-4 gap-2 text-xs">
+            <div class="grid max-w-md grid-cols-2 gap-2 text-xs @sm:grid-cols-4">
               <label class="space-y-1 text-zinc-500">
                 <span>Left</span>
                 <input
@@ -459,7 +459,7 @@
                         (c.zones.apps[selectedAppIdx].items[selectedZoneIdx].expand_px.left =
                           Number((e.currentTarget as HTMLInputElement).value))
                     )}
-                  class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 text-zinc-100"
+                  class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 tabular-nums text-zinc-100"
                 />
               </label>
               <label class="space-y-1 text-zinc-500">
@@ -474,7 +474,7 @@
                           (e.currentTarget as HTMLInputElement).value
                         ))
                     )}
-                  class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 text-zinc-100"
+                  class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 tabular-nums text-zinc-100"
                 />
               </label>
               <label class="space-y-1 text-zinc-500">
@@ -488,7 +488,7 @@
                         (c.zones.apps[selectedAppIdx].items[selectedZoneIdx].expand_px.right =
                           Number((e.currentTarget as HTMLInputElement).value))
                     )}
-                  class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 text-zinc-100"
+                  class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 tabular-nums text-zinc-100"
                 />
               </label>
               <label class="space-y-1 text-zinc-500">
@@ -502,13 +502,13 @@
                         (c.zones.apps[selectedAppIdx].items[selectedZoneIdx].expand_px.bottom =
                           Number((e.currentTarget as HTMLInputElement).value))
                     )}
-                  class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 text-zinc-100"
+                  class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2 py-1 tabular-nums text-zinc-100"
                 />
               </label>
             </div>
           </div>
 
-          <div class="flex items-center justify-between border-t border-white/7 pt-2">
+          <div class="flex items-center justify-between gap-4 border-t border-white/7 pt-2">
             <span class="text-sm text-zinc-200">Undim on hover</span>
             <Toggle
               checked={selectedZone.undim_on_hover}
@@ -520,7 +520,7 @@
           </div>
 
           {#if selectedZone.undim_on_hover}
-            <div class="flex items-center justify-between text-xs">
+            <div class="flex items-center justify-between gap-4 text-xs">
               <span class="text-zinc-400">Hover Return Delay (seconds)</span>
               <input
                 type="number"
@@ -535,7 +535,7 @@
                         selectedZoneIdx
                       ].hover_return_delay_sec = Number((e.currentTarget as HTMLInputElement).value))
                   )}
-                class="w-24 rounded border border-white/10 bg-[#0B0C0F] px-2.5 py-1 text-zinc-100"
+                class="w-24 rounded border border-white/10 bg-[#0B0C0F] px-2.5 py-1 text-right tabular-nums text-zinc-100"
               />
             </div>
           {/if}
