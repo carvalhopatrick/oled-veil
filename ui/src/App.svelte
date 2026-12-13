@@ -1,0 +1,104 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { api, type AppConfig, type LiveSnapshot } from './api/veil';
+  import Sidebar, { type NavSection } from './components/Sidebar.svelte';
+  import MonitorsPage from './pages/MonitorsPage.svelte';
+  import AutoDimPage from './pages/AutoDimPage.svelte';
+  import BrowserTaskbarPage from './pages/BrowserTaskbarPage.svelte';
+  import ZonesPage from './pages/ZonesPage.svelte';
+  import OledCarePage from './pages/OledCarePage.svelte';
+  import PresetsRulesPage from './pages/PresetsRulesPage.svelte';
+  import HotkeysSystemPage from './pages/HotkeysSystemPage.svelte';
+
+  let activeSection = $state<NavSection>('monitors');
+  let config = $state<AppConfig | null>(null);
+  let snapshot = $state<LiveSnapshot | null>(null);
+  let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+  onMount(() => {
+    let unlistenTick: (() => void) | null = null;
+    let unlistenCfg: (() => void) | null = null;
+
+    Promise.all([api.getConfig(), api.getLiveSnapshot()]).then(([cfg, snap]) => {
+      config = cfg;
+      snapshot = snap;
+    });
+
+    api.onStatusTick((snap) => (snapshot = snap)).then((u) => (unlistenTick = u));
+    api
+      .onConfigChanged(async () => {
+        config = await api.getConfig();
+      })
+      .then((u) => (unlistenCfg = u));
+
+    return () => {
+      unlistenTick?.();
+      unlistenCfg?.();
+    };
+  });
+
+  function handleConfigChange(next: AppConfig) {
+    config = next;
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      api.updateConfig(next);
+    }, 60);
+  }
+</script>
+
+<div class="flex h-full w-full overflow-hidden bg-[#0B0C0F] text-zinc-100">
+  <Sidebar active={activeSection} {snapshot} onselect={(s) => (activeSection = s)} />
+
+  <main class="flex-1 overflow-y-auto p-6">
+    {#if !config}
+      <div class="flex h-full items-center justify-center text-sm text-zinc-500">
+        Loading OLED Veil configuration…
+      </div>
+    {:else if activeSection === 'monitors'}
+      <MonitorsPage
+        {config}
+        {snapshot}
+        onchange={handleConfigChange}
+        onreset={() => api.resetSection('monitors')}
+      />
+    {:else if activeSection === 'auto_dim'}
+      <AutoDimPage
+        {config}
+        onchange={handleConfigChange}
+        onreset={() => api.resetSection('auto_dim')}
+      />
+    {:else if activeSection === 'browser_taskbar'}
+      <BrowserTaskbarPage
+        {config}
+        onchange={handleConfigChange}
+        onreset={() => api.resetSection('browser_taskbar')}
+      />
+    {:else if activeSection === 'zones'}
+      <ZonesPage
+        {config}
+        onchange={handleConfigChange}
+        onreset={() => api.resetSection('zones')}
+      />
+    {:else if activeSection === 'oled_care'}
+      <OledCarePage
+        {config}
+        {snapshot}
+        onchange={handleConfigChange}
+        onreset={() => api.resetSection('oled_care')}
+      />
+    {:else if activeSection === 'presets_rules'}
+      <PresetsRulesPage
+        {config}
+        {snapshot}
+        onchange={handleConfigChange}
+        onreset={() => api.resetSection('presets_rules')}
+      />
+    {:else if activeSection === 'hotkeys_system'}
+      <HotkeysSystemPage
+        {config}
+        onchange={handleConfigChange}
+        onreset={() => api.resetSection('hotkeys_system')}
+      />
+    {/if}
+  </main>
+</div>

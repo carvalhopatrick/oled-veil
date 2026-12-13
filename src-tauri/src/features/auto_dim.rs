@@ -1,0 +1,277 @@
+use crate::config::AppConfig;
+use crate::context::MonitorContext;
+use crate::features::presets::EffectivePresetOverrides;
+use crate::monitors::MonitorInfo;
+use crate::overlay::{OverlayKey, OverlaySpec, OverlayVisual, OverlayZOrder};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DimPhase {
+    Active,
+    PreDim,
+    Dimmed,
+    ManualDim,
+    ManualBlackout,
+}
+
+#[derive(Debug, Clone)]
+pub struct MonitorDimDecision {
+    pub phase: DimPhase,
+    pub target_alpha: u8,
+    pub fade_ms: u32,
+    pub timeout_sec: u32,
+}
+
+#[derive(Debug, Default)]
+pub struct AutoDimEngine {
+    pub manual_dim: bool,
+    pub manual_blackout: bool,
+    pub paused: bool,
+    pub peek_active: bool,
+    last_alphas: HashMap<String, u8>,
+}
+
+impl AutoDimEngine {
+    pub fn evaluate_monitor(
+        &mut self,
+        mon: &MonitorInfo,
+        cfg: &AppConfig,
+        context: MonitorContext,
+        idle_sec: u64,
+        session_locked: bool,
+        never_dim_on_mon: bool,
+        preset: &EffectivePresetOverrides,
+    ) -> MonitorDimDecision {
+        // Manual blackout / manual dim take precedence over idle automation (unless session locked)
+        if !session_locked && !self.peek_active {
+            if self.manual_blackout {
+                let prev = self.last_alphas.insert(mon.id.clone(), 255).unwrap_or(0);
+                let fade_ms = if prev < 255 {
+                    cfg.auto_dim.fade_in_ms.min(350)
+                } else {
+                    cfg.auto_dim.wake_fade_ms
+                };
+                return MonitorDimDecision {
+                    phase: DimPhase::ManualBlackout,
+                    target_alpha: 255,
+                    fade_ms,
+                    timeout_sec: 0,
+                };
+            }
+            if self.manual_dim {
+                let pct = self.effective_dim_percent(mon, cfg, preset);
+                let target = ((pct as f32) * 2.55).round().clamp(0.0, 255.0) as u8;
+                let prev = self.last_alphas.insert(mon.id.clone(), target).unwrap_or(0);
+                let fade_ms = if prev < target {
+                    cfg.auto_dim.fade_in_ms
+                } else {
+                    cfg.auto_dim.wake_fade_ms
+                };
+                return MonitorDimDecision {
+                    phase: DimPhase::ManualDim,
+                    target_alpha: target,
+                    fade_ms,
+                    timeout_sec: 0,
+                };
+            }
+        }
+
+        if self.paused
+            || !cfg.auto_dim.enabled
+            || self.peek_active
+            || session_locked
+            || never_dim_on_mon
+            || preset.never_dim
+            || context == MonitorContext::MoviePlaying
+        {
+            self.last_alphas.insert(mon.id.clone(), 0);
+            return MonitorDimDecision {
+                phase: DimPhase::Active,
+                target_alpha: 0,
+                fade_ms: cfg.auto_dim.wake_fade_ms,
+                timeout_sec: 0,
+            };
+        }
+
+        let timeout_sec = self.effective_timeout_sec(mon, cfg, context, preset);
+        if timeout_sec == 0 {
+            self.last_alphas.insert(mon.id.clone(), 0);
+            return MonitorDimDecision {
+                phase: DimPhase::Active,
+                target_alpha: 0,
+                fade_ms: cfg.auto_dim.wake_fade_ms,
+                timeout_sec: 0,
+            };
+        }
+
+        let dim_pct = self.effective_dim_percent(mon, cfg, preset);
+        let full_alpha = ((dim_pct as f32) * 2.55).round().clamp(0.0, 255.0) as u8;
+
+        let (phase, target_alpha) = if idle_sec >= timeout_sec as u64 {
+            (DimPhase::Dimmed, full_alpha)
+        } else if cfg.auto_dim.gentle_pre_dim_enabled
+            && timeout_sec > cfg.auto_dim.gentle_pre_dim_lead_sec
+            && idle_sec >= (timeout_sec - cfg.auto_dim.gentle_pre_dim_lead_sec) as u64
+            && full_alpha > 0
+        {
+            let pre_alpha = ((full_alpha as f32) * cfg.auto_dim.gentle_pre_dim_ratio)
+                .round()
+                .clamp(1.0, 255.0) as u8;
+            (DimPhase::PreDim, pre_alpha)
+        } else {
+            (DimPhase::Active, 0)
+        };
+
+        let prev = self
+            .last_alphas
+            .insert(mon.id.clone(), target_alpha)
+            .unwrap_or(0);
+        let fade_ms = if target_alpha > prev {
+            cfg.auto_dim.fade_in_ms
+        } else {
+            // Wake fade-out strictly capped at auto_dim.wake_fade_ms
+            cfg.auto_dim.wake_fade_ms
+        };
+
+        MonitorDimDecision {
+            phase,
+            target_alpha,
+            fade_ms,
+            timeout_sec,
+        }
+    }
+
+    pub fn effective_timeout_sec(
+        &self,
+        mon: &MonitorInfo,
+        cfg: &AppConfig,
+        context: MonitorContext,
+        preset: &EffectivePresetOverrides,
+    ) -> u32 {
+        if preset.idle_timeout_sec > 0 && context != MonitorContext::MoviePaused {
+            return preset.idle_timeout_sec;
+        }
+        let profile = if mon.hdr_enabled && cfg.auto_dim.separate_hdr_settings {
+            &cfg.auto_dim.hdr
+        } else {
+            &cfg.auto_dim.sdr
+        };
+        match context {
+            MonitorContext::Desktop => profile.desktop_sec,
+            MonitorContext::NormalGame => profile.normal_game_sec,
+            MonitorContext::CompGame => profile.comp_game_sec,
+            MonitorContext::MoviePaused => profile.movie_paused_sec,
+            MonitorContext::MoviePlaying => 0,
+        }
+    }
+
+    pub fn effective_dim_percent(
+        &self,
+        mon: &MonitorInfo,
+        cfg: &AppConfig,
+        preset: &EffectivePresetOverrides,
+    ) -> u8 {
+        if preset.dim_percent > 0 {
+            return preset.dim_percent.min(100);
+        }
+        let profile = if mon.hdr_enabled && cfg.auto_dim.separate_hdr_settings {
+            &cfg.auto_dim.hdr
+        } else {
+            &cfg.auto_dim.sdr
+        };
+        profile.dim_percent.min(100)
+    }
+
+    pub fn build_overlay_spec(mon: &MonitorInfo, decision: &MonitorDimDecision) -> OverlaySpec {
+        OverlaySpec {
+            key: OverlayKey::FullScreen(mon.id.clone()),
+            rect: mon.rect,
+            target_alpha: decision.target_alpha,
+            fade_ms: decision.fade_ms,
+            visual: OverlayVisual::SolidRect,
+            z_order: OverlayZOrder::Topmost,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::monitors::RectI;
+
+    fn dummy_mon(hdr: bool) -> MonitorInfo {
+        MonitorInfo {
+            id: "MON_1".to_string(),
+            device_path: "DEV".to_string(),
+            friendly_name: "OLED".to_string(),
+            gdi_name: "\\\\.\\DISPLAY1".to_string(),
+            hmonitor: 1,
+            rect: RectI {
+                left: 0,
+                top: 0,
+                right: 2560,
+                bottom: 1440,
+            },
+            work_area: RectI {
+                left: 0,
+                top: 0,
+                right: 2560,
+                bottom: 1400,
+            },
+            dpi_scale: 1.0,
+            refresh_hz: 240,
+            is_primary: true,
+            hdr_supported: true,
+            hdr_enabled: hdr,
+            adapter_id_low: 0,
+            adapter_id_high: 0,
+            target_id: 1,
+        }
+    }
+
+    #[test]
+    fn sdr_hdr_pre_dim_and_movie_playing_matrix() {
+        let mut engine = AutoDimEngine::default();
+        let cfg = AppConfig::default();
+        let mon_sdr = dummy_mon(false);
+        let mon_hdr = dummy_mon(true);
+        let preset = EffectivePresetOverrides::default();
+
+        // SDR desktop_sec = 180, lead = 5 -> PreDim at 175s, Dimmed at 180s
+        let d_active =
+            engine.evaluate_monitor(&mon_sdr, &cfg, MonitorContext::Desktop, 174, false, false, &preset);
+        assert_eq!(d_active.phase, DimPhase::Active);
+        assert_eq!(d_active.target_alpha, 0);
+
+        let d_pre =
+            engine.evaluate_monitor(&mon_sdr, &cfg, MonitorContext::Desktop, 175, false, false, &preset);
+        assert_eq!(d_pre.phase, DimPhase::PreDim);
+        assert!(d_pre.target_alpha > 0 && d_pre.target_alpha < 166);
+        assert_eq!(d_pre.fade_ms, cfg.auto_dim.fade_in_ms);
+
+        let d_dim =
+            engine.evaluate_monitor(&mon_sdr, &cfg, MonitorContext::Desktop, 180, false, false, &preset);
+        assert_eq!(d_dim.phase, DimPhase::Dimmed);
+        assert_eq!(d_dim.target_alpha, (65.0f32 * 2.55).round() as u8);
+
+        // MoviePlaying clears immediately with wake_fade_ms cap
+        let d_movie =
+            engine.evaluate_monitor(&mon_sdr, &cfg, MonitorContext::MoviePlaying, 300, false, false, &preset);
+        assert_eq!(d_movie.phase, DimPhase::Active);
+        assert_eq!(d_movie.target_alpha, 0);
+        assert_eq!(d_movie.fade_ms, cfg.auto_dim.wake_fade_ms);
+
+        // HDR uses hdr profile (desktop_sec = 120, dim_percent = 75)
+        let d_hdr =
+            engine.evaluate_monitor(&mon_hdr, &cfg, MonitorContext::Desktop, 120, false, false, &preset);
+        assert_eq!(d_hdr.phase, DimPhase::Dimmed);
+        assert_eq!(d_hdr.target_alpha, (75.0f32 * 2.55).round() as u8);
+
+        // CompGame default timeout = 0 -> never dims
+        let d_comp =
+            engine.evaluate_monitor(&mon_sdr, &cfg, MonitorContext::CompGame, 9999, false, false, &preset);
+        assert_eq!(d_comp.phase, DimPhase::Active);
+    }
+}

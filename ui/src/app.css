@@ -1,0 +1,42 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --veil-bg: #0B0C0F;
+  --veil-sidebar: #101217;
+  --veil-card: #151820;
+  --veil-border: rgba(255, 255, 255, 0.07);
+  --veil-accent: #14B8A6;
+  --veil-accent-hover: #2DD4BF;
+}
+
+html, body, #app {
+  height: 100%;
+  margin: 0;
+  background-color: var(--veil-bg);
+  font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+/* Subtle OLED-friendly scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+/* Range input styling */
+input[type="range"] {
+  accent-color: #14B8A6;
+}

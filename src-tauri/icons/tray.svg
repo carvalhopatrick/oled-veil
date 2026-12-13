@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="512" height="512">
+  <!-- Pixel-aligned 16px tray glyph: 5 bars forming a V, tops clipped by the veil arc -->
+  <defs>
+    <mask id="veil">
+      <rect width="16" height="16" fill="#fff"/>
+      <circle cx="8" cy="-9.5" r="13.5" fill="#000"/>
+    </mask>
+  </defs>
+  <g fill="#7FD8FF" mask="url(#veil)">
+    <rect x="1"  y="0" width="2" height="9.5" rx="1"/>
+    <rect x="4"  y="0" width="2" height="12.25" rx="1"/>
+    <rect x="7"  y="0" width="2" height="15" rx="1"/>
+    <rect x="10" y="0" width="2" height="12.25" rx="1"/>
+    <rect x="13" y="0" width="2" height="9.5" rx="1"/>
+  </g>
+</svg>
+
