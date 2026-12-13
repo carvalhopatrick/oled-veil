@@ -121,7 +121,7 @@
         onchange={(v) => patch((c) => (c.browser.fallback_height_px = v))}
       />
       <Slider
-        label="Bottom Edge Feather"
+        label="Outer Edge Feather"
         value={config.browser.default_feather_px}
         min={0}
         max={40}

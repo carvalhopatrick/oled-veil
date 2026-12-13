@@ -3,7 +3,7 @@ use crate::context::{
     is_browser_exe, is_browser_window_class, window_covers_monitor_fullscreen, WindowInfo,
 };
 use crate::monitors::{MonitorInfo, RectI};
-use crate::overlay::bitmap::DibShape;
+use crate::overlay::bitmap::{DibShape, FeatherEdge};
 use crate::overlay::{OverlayKey, OverlaySpec, OverlayVisual, OverlayZOrder};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
@@ -176,18 +176,28 @@ impl BrowserDimmer {
             let fade_in = if preview { 150 } else { cfg.browser.fade_in_ms };
 
             if top_rect.width() > 0 && top_rect.height() > 0 {
-                let visual = if feather_px > 0 {
+                let top_overlay = RectI {
+                    left: top_rect.left,
+                    top: top_rect.top,
+                    right: top_rect.right,
+                    bottom: (top_rect.bottom + feather_px).min(w.rect.bottom),
+                };
+                let actual_feather = (top_overlay.bottom - top_rect.bottom).max(0);
+                let visual = if actual_feather > 0 {
                     OverlayVisual::Shaped(DibShape::FeatheredStrip {
-                        width: top_rect.width(),
-                        height: top_rect.height(),
-                        feather_px,
+                        width: top_overlay.width(),
+                        height: top_overlay.height(),
+                        feather_px: actual_feather,
+                        edge: FeatherEdge::Bottom,
+                        exclude_left_px: left_w.max(0),
+                        exclude_right_px: right_w.max(0),
                     })
                 } else {
                     OverlayVisual::SolidRect
                 };
                 specs.push(OverlaySpec {
                     key: OverlayKey::BrowserTop(w.hwnd),
-                    rect: top_rect,
+                    rect: top_overlay,
                     target_alpha: alpha,
                     fade_ms: fade_in,
                     visual,
@@ -197,12 +207,31 @@ impl BrowserDimmer {
 
             if let Some(lr) = left_rect {
                 if lr.width() > 0 && lr.height() > 0 {
+                    let left_overlay = RectI {
+                        left: lr.left,
+                        top: lr.top,
+                        right: (lr.right + feather_px).min(w.rect.right),
+                        bottom: lr.bottom,
+                    };
+                    let actual_feather = (left_overlay.right - lr.right).max(0);
+                    let visual = if actual_feather > 0 {
+                        OverlayVisual::Shaped(DibShape::FeatheredStrip {
+                            width: left_overlay.width(),
+                            height: left_overlay.height(),
+                            feather_px: actual_feather,
+                            edge: FeatherEdge::Right,
+                            exclude_left_px: 0,
+                            exclude_right_px: 0,
+                        })
+                    } else {
+                        OverlayVisual::SolidRect
+                    };
                     specs.push(OverlaySpec {
                         key: OverlayKey::BrowserLeft(w.hwnd),
-                        rect: lr,
+                        rect: left_overlay,
                         target_alpha: alpha,
                         fade_ms: fade_in,
-                        visual: OverlayVisual::SolidRect,
+                        visual,
                         z_order: OverlayZOrder::AboveTarget(w.hwnd),
                     });
                 }
@@ -210,12 +239,31 @@ impl BrowserDimmer {
 
             if let Some(rr) = right_rect {
                 if rr.width() > 0 && rr.height() > 0 {
+                    let right_overlay = RectI {
+                        left: (rr.left - feather_px).max(w.rect.left),
+                        top: rr.top,
+                        right: rr.right,
+                        bottom: rr.bottom,
+                    };
+                    let actual_feather = (rr.left - right_overlay.left).max(0);
+                    let visual = if actual_feather > 0 {
+                        OverlayVisual::Shaped(DibShape::FeatheredStrip {
+                            width: right_overlay.width(),
+                            height: right_overlay.height(),
+                            feather_px: actual_feather,
+                            edge: FeatherEdge::Left,
+                            exclude_left_px: 0,
+                            exclude_right_px: 0,
+                        })
+                    } else {
+                        OverlayVisual::SolidRect
+                    };
                     specs.push(OverlaySpec {
                         key: OverlayKey::BrowserRight(w.hwnd),
-                        rect: rr,
+                        rect: right_overlay,
                         target_alpha: alpha,
                         fade_ms: fade_in,
-                        visual: OverlayVisual::SolidRect,
+                        visual,
                         z_order: OverlayZOrder::AboveTarget(w.hwnd),
                     });
                 }
