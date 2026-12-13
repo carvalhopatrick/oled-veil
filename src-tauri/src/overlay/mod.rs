@@ -124,9 +124,6 @@ pub enum Win32Cmd {
     UpdateHotkeys(HotkeyBindings),
     EnsureRawInput,
     LaunchZoneEditor(crate::features::zones::ZoneEditorInit),
-    ShowPixelRefreshPopup {
-        elapsed_label: String,
-    },
     ShowIdentifyOverlays(Vec<IdentifyDisplayItem>),
     Quit,
 }
@@ -175,7 +172,6 @@ pub enum Win32Event {
     HotkeyTriggered(i32),
     ShowSettingsRequested,
     ZoneEditorSaved(Vec<crate::config::ZoneAppConfig>),
-    PixelRefreshPopupMarkRefreshed,
 }
 
 struct OverlaySlot {
@@ -579,10 +575,6 @@ unsafe fn process_commands(state: &mut ThreadState) {
             Win32Cmd::LaunchZoneEditor(init) => {
                 let tx = state.evt_tx.clone();
                 crate::features::zones::launch_native_zone_editor(init, tx);
-            }
-            Win32Cmd::ShowPixelRefreshPopup { elapsed_label } => {
-                let tx = state.evt_tx.clone();
-                crate::features::pixel_refresh::show_native_popup(&elapsed_label, tx);
             }
             Win32Cmd::ShowIdentifyOverlays(items) => {
                 show_identify_overlays(state, items);

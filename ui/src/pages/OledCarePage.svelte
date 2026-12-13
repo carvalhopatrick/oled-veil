@@ -120,31 +120,5 @@
         </label>
       </div>
     </div>
-
-    <div class="flex flex-wrap items-center justify-between gap-3 border-t border-white/7 pt-3">
-      <span class="text-sm text-zinc-200">Alert Style (silent)</span>
-      <div class="inline-flex rounded-lg border border-white/10 bg-[#0B0C0F] p-0.5">
-        <button
-          type="button"
-          onclick={() => patch((c) => (c.oled_care.pixel_refresh_alert_style = 'toast'))}
-          class="rounded-md px-3 py-1 text-xs font-medium {config.oled_care
-            .pixel_refresh_alert_style === 'toast'
-            ? 'bg-[#14B8A6]/20 text-[#2DD4BF]'
-            : 'text-zinc-400'}"
-        >
-          Windows Toast
-        </button>
-        <button
-          type="button"
-          onclick={() => patch((c) => (c.oled_care.pixel_refresh_alert_style = 'popup'))}
-          class="rounded-md px-3 py-1 text-xs font-medium {config.oled_care
-            .pixel_refresh_alert_style === 'popup'
-            ? 'bg-[#14B8A6]/20 text-[#2DD4BF]'
-            : 'text-zinc-400'}"
-        >
-          Popup Window
-        </button>
-      </div>
-    </div>
   </div>
 </div>

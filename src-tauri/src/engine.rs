@@ -366,11 +366,6 @@ fn run_engine_loop(
                     let _ = app.emit("veil://config-changed", ());
                     immediate_eval = true;
                 }
-                Win32Event::PixelRefreshPopupMarkRefreshed => {
-                    let mut st = shared.runtime_state.write();
-                    pixel_refresh.mark_refreshed(&mut st);
-                    let _ = save_state_to(&dir, &st);
-                }
             }
         }
 
@@ -466,9 +461,8 @@ fn run_engine_loop(
                     long_idle.trigger_test();
                 }
                 EngineCmd::TestPixelRefresh => {
-                    let cfg = shared.config.read();
                     let st = shared.runtime_state.read();
-                    pixel_refresh.trigger_test(&cfg, &st, &win32);
+                    pixel_refresh.trigger_test(&st);
                 }
                 EngineCmd::LaunchZoneEditor => {
                     let cfg = shared.config.read();
@@ -909,7 +903,6 @@ fn run_engine_loop(
                 display_power_on,
                 any_protected_awake_unblacked,
                 now_ms,
-                &win32,
             );
             if should_flush {
                 let _ = save_state_to(&dir, &st);

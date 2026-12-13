@@ -115,7 +115,6 @@ export interface OledCareConfig {
   pixel_refresh_days: number;
   pixel_refresh_hours: number;
   pixel_refresh_minutes: number;
-  pixel_refresh_alert_style: 'toast' | 'popup';
 }
 
 export interface RulesConfig {

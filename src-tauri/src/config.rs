@@ -380,19 +380,6 @@ impl Default for ZonesConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub enum AlertStyle {
-    Toast,
-    Popup,
-}
-
-impl Default for AlertStyle {
-    fn default() -> Self {
-        Self::Toast
-    }
-}
-
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum LongIdleMethod {
@@ -420,7 +407,6 @@ pub struct OledCareConfig {
     pub pixel_refresh_days: u32,
     pub pixel_refresh_hours: u32,
     pub pixel_refresh_minutes: u32,
-    pub pixel_refresh_alert_style: AlertStyle,
 }
 
 impl Default for OledCareConfig {
@@ -436,7 +422,6 @@ impl Default for OledCareConfig {
             pixel_refresh_days: 0,
             pixel_refresh_hours: 4,
             pixel_refresh_minutes: 0,
-            pixel_refresh_alert_style: AlertStyle::Toast,
         }
     }
 }
@@ -636,7 +621,6 @@ impl AppConfig {
                 self.oled_care.pixel_refresh_days = def.oled_care.pixel_refresh_days;
                 self.oled_care.pixel_refresh_hours = def.oled_care.pixel_refresh_hours;
                 self.oled_care.pixel_refresh_minutes = def.oled_care.pixel_refresh_minutes;
-                self.oled_care.pixel_refresh_alert_style = def.oled_care.pixel_refresh_alert_style;
             }
             "presets_rules" => {
                 self.presets = def.presets;
