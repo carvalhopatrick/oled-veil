@@ -69,6 +69,7 @@
             {config}
             onchange={handleConfigChange}
             onreset={() => api.resetSection('auto_dim')}
+            onnavigate={(s) => (activeSection = s)}
           />
         {:else if activeSection === 'browser'}
           <BrowserPage

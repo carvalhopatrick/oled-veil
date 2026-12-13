@@ -224,6 +224,16 @@
       </button>
     </div>
 
+    <div class="space-y-1 rounded-lg border border-white/7 bg-black/20 px-3 py-2 text-xs leading-relaxed text-zinc-400">
+      <p>
+        <span class="font-medium text-zinc-300">Game detection:</span>
+        Fullscreen and borderless-fullscreen apps (excluding browsers, known media players, and Windows shell windows) are automatically detected as <span class="text-zinc-200">Normal Games</span>.
+      </p>
+      <p>
+        <span class="text-zinc-200">Competitive Games</span> (and non-fullscreen windowed games) must be added manually.
+      </p>
+    </div>
+
     <div class="flex flex-wrap gap-2">
       {#each config.rules[ruleTab] as exe}
         <span class="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-black/30 px-2.5 py-1 font-mono text-xs text-zinc-200">

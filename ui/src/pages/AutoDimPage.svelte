@@ -2,6 +2,7 @@
   import { api, type AppConfig, type LongIdleMethod } from '../api/veil';
   import DurationInput from '../components/DurationInput.svelte';
   import SectionHeader from '../components/SectionHeader.svelte';
+  import type { NavSection } from '../components/Sidebar.svelte';
   import Slider from '../components/Slider.svelte';
   import Toggle from '../components/Toggle.svelte';
 
@@ -9,8 +10,9 @@
     config: AppConfig;
     onchange: (cfg: AppConfig) => void;
     onreset: () => void;
+    onnavigate: (section: NavSection) => void;
   }
-  let { config, onchange, onreset }: Props = $props();
+  let { config, onchange, onreset, onnavigate }: Props = $props();
   let tab = $state<'sdr' | 'hdr'>('sdr');
 
   function patch(mutator: (c: AppConfig) => void) {
@@ -159,6 +161,17 @@
             else c.auto_dim.sdr.movie_paused_sec = s;
           })}
       />
+    </div>
+
+    <div class="flex flex-wrap items-center justify-between gap-2 border-t border-white/7 pt-3 text-xs text-zinc-400">
+      <span>Manage game classifications and per-app overrides</span>
+      <button
+        type="button"
+        onclick={() => onnavigate('presets_rules')}
+        class="font-medium text-[#2DD4BF] transition hover:text-[#5EEAD4] hover:underline"
+      >
+        Presets & Rules →
+      </button>
     </div>
   </div>
 
