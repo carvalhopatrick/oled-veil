@@ -62,7 +62,7 @@
 <div class="space-y-4">
   <SectionHeader
     title="Monitors & Status"
-    subtitle="Select which physical displays to protect. Every OLED Veil feature automatically scopes to your Protected Monitors.\nIdle times are tracked individually to each monitor."
+    subtitle="Select which physical displays to protect. Every OLED Veil feature automatically scopes to your Protected Monitors.<br />Idle timers are tracked individually to each monitor."
     {onreset}
   />
 

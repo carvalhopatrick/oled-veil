@@ -21,7 +21,7 @@
     { id: 'monitors', label: 'Monitors & Status' },
     { id: 'auto_dim', label: 'Auto-Dim' },
     { id: 'browser_taskbar', label: 'Browser & Taskbar' },
-    { id: 'zones', label: 'Zones' },
+    { id: 'zones', label: 'Custom Zones' },
     { id: 'oled_care', label: 'OLED Care' },
     { id: 'presets_rules', label: 'Presets & Rules' },
     { id: 'hotkeys_system', label: 'Hotkeys & System' },

@@ -203,7 +203,7 @@
     </div>
 
     <div class="flex flex-wrap items-center justify-between gap-3 border-t border-white/7 pt-3">
-      <span class="text-sm text-zinc-200">Alert Style (silent, no sound)</span>
+      <span class="text-sm text-zinc-200">Alert Style (silent)</span>
       <div class="inline-flex rounded-lg border border-white/10 bg-[#0B0C0F] p-0.5">
         <button
           type="button"
