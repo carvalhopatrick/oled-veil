@@ -444,8 +444,15 @@ unsafe extern "system" fn control_wnd_proc(
     }
 
     let mut handled = false;
+    let mut deferred_zone_editor: Option<(
+        crate::features::zones::ZoneEditorInit,
+        Sender<Win32Event>,
+    )> = None;
+
     THREAD_STATE.with(|cell| {
-        let mut borrow = cell.borrow_mut();
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
         let Some(ref mut state) = *borrow else {
             return;
         };
@@ -463,7 +470,7 @@ unsafe extern "system" fn control_wnd_proc(
 
         match msg {
             WM_APP_WAKE => {
-                process_commands(state);
+                deferred_zone_editor = process_commands(state);
                 handled = true;
             }
             WM_TIMER if wparam.0 == FADE_TIMER_ID => {
@@ -536,6 +543,10 @@ unsafe extern "system" fn control_wnd_proc(
         }
     });
 
+    if let Some((init, tx)) = deferred_zone_editor {
+        crate::features::zones::launch_native_zone_editor(init, tx);
+    }
+
     if handled {
         LRESULT(0)
     } else {
@@ -543,7 +554,10 @@ unsafe extern "system" fn control_wnd_proc(
     }
 }
 
-unsafe fn process_commands(state: &mut ThreadState) {
+unsafe fn process_commands(
+    state: &mut ThreadState,
+) -> Option<(crate::features::zones::ZoneEditorInit, Sender<Win32Event>)> {
+    let mut deferred_zone_editor = None;
     while let Ok(cmd) = state.cmd_rx.try_recv() {
         match cmd {
             Win32Cmd::ApplyOverlays {
@@ -586,8 +600,7 @@ unsafe fn process_commands(state: &mut ThreadState) {
                 crate::context::input::ensure_raw_input_registered(state.control_hwnd);
             }
             Win32Cmd::LaunchZoneEditor(init) => {
-                let tx = state.evt_tx.clone();
-                crate::features::zones::launch_native_zone_editor(init, tx);
+                deferred_zone_editor = Some((init, state.evt_tx.clone()));
             }
             Win32Cmd::ShowIdentifyOverlays(items) => {
                 show_identify_overlays(state, items);
@@ -597,6 +610,7 @@ unsafe fn process_commands(state: &mut ThreadState) {
             }
         }
     }
+    deferred_zone_editor
 }
 
 unsafe fn create_overlay_hwnd(rect: RectI, topmost: bool) -> Option<HWND> {
