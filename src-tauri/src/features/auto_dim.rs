@@ -30,6 +30,8 @@ pub struct AutoDimEngine {
     pub manual_blackout: bool,
     manual_blackout_ids: HashSet<String>,
     manual_blackout_grace_until_ms: u64,
+    manual_blackout_held_keys: HashSet<u16>,
+    manual_blackout_fallback_grace_until_ms: u64,
     pub paused: bool,
     pub peek_active: bool,
     test_preview_until_ms: u64,
@@ -38,27 +40,85 @@ pub struct AutoDimEngine {
 
 impl AutoDimEngine {
     const BLACKOUT_GRACE_MS: u64 = 400;
+    const BLACKOUT_KEY_RELEASE_FALLBACK_GRACE_MS: u64 = 250;
 
-    pub fn set_manual_blackout(&mut self, on: bool, protected_ids: &[String], now_ms: u64) {
+    pub fn set_manual_blackout(
+        &mut self,
+        on: bool,
+        protected_ids: &[String],
+        held_vkeys: HashSet<u16>,
+        now_ms: u64,
+    ) {
         if on {
             self.manual_dim = false;
             self.manual_blackout_ids = protected_ids.iter().cloned().collect();
             self.manual_blackout = !self.manual_blackout_ids.is_empty();
-            self.manual_blackout_grace_until_ms = now_ms.saturating_add(Self::BLACKOUT_GRACE_MS);
+            if self.manual_blackout {
+                self.manual_blackout_grace_until_ms = now_ms.saturating_add(Self::BLACKOUT_GRACE_MS);
+                self.manual_blackout_held_keys = held_vkeys;
+                self.manual_blackout_fallback_grace_until_ms =
+                    if self.manual_blackout_held_keys.is_empty() {
+                        0
+                    } else {
+                        now_ms.saturating_add(Self::BLACKOUT_GRACE_MS)
+                    };
+            } else {
+                self.manual_blackout_grace_until_ms = 0;
+                self.manual_blackout_held_keys.clear();
+                self.manual_blackout_fallback_grace_until_ms = 0;
+            }
         } else {
             self.manual_blackout = false;
             self.manual_blackout_ids.clear();
             self.manual_blackout_grace_until_ms = 0;
+            self.manual_blackout_held_keys.clear();
+            self.manual_blackout_fallback_grace_until_ms = 0;
         }
     }
 
-    pub fn toggle_manual_blackout(&mut self, protected_ids: &[String], now_ms: u64) {
+    pub fn toggle_manual_blackout(
+        &mut self,
+        protected_ids: &[String],
+        held_vkeys: HashSet<u16>,
+        now_ms: u64,
+    ) {
         let next = !self.manual_blackout;
-        self.set_manual_blackout(next, protected_ids, now_ms);
+        self.set_manual_blackout(next, protected_ids, held_vkeys, now_ms);
     }
 
     pub fn is_blackout_in_grace(&self, now_ms: u64) -> bool {
         self.manual_blackout && now_ms < self.manual_blackout_grace_until_ms
+    }
+
+    pub fn is_blackout_key_suppressed(&self, vkey: u16) -> bool {
+        self.manual_blackout && self.manual_blackout_held_keys.contains(&vkey)
+    }
+
+    pub fn on_blackout_key_released(&mut self, vkey: u16, now_ms: u64) {
+        if self.manual_blackout && self.manual_blackout_held_keys.remove(&vkey) {
+            self.manual_blackout_fallback_grace_until_ms = self
+                .manual_blackout_fallback_grace_until_ms
+                .max(now_ms.saturating_add(Self::BLACKOUT_KEY_RELEASE_FALLBACK_GRACE_MS));
+        }
+    }
+
+    pub fn sync_blackout_held_keys<F>(&mut self, now_ms: u64, mut is_down: F)
+    where
+        F: FnMut(u16) -> bool,
+    {
+        if !self.manual_blackout || self.manual_blackout_held_keys.is_empty() {
+            return;
+        }
+        self.manual_blackout_held_keys.retain(|vk| is_down(*vk));
+        self.manual_blackout_fallback_grace_until_ms = self
+            .manual_blackout_fallback_grace_until_ms
+            .max(now_ms.saturating_add(Self::BLACKOUT_KEY_RELEASE_FALLBACK_GRACE_MS));
+    }
+
+    pub fn is_blackout_fallback_in_grace(&self, now_ms: u64) -> bool {
+        self.manual_blackout
+            && (!self.manual_blackout_held_keys.is_empty()
+                || now_ms < self.manual_blackout_fallback_grace_until_ms)
     }
 
     /// Wakes manually blacked-out monitors on user input/mouse move in that monitor.
@@ -75,11 +135,17 @@ impl AutoDimEngine {
         if wake_all {
             let woken: Vec<String> = self.manual_blackout_ids.drain().collect();
             self.manual_blackout = false;
+            self.manual_blackout_held_keys.clear();
+            self.manual_blackout_fallback_grace_until_ms = 0;
             return woken;
         }
         if let Some(id) = target_mon_id {
             if self.manual_blackout_ids.remove(id) {
                 self.manual_blackout = !self.manual_blackout_ids.is_empty();
+                if !self.manual_blackout {
+                    self.manual_blackout_held_keys.clear();
+                    self.manual_blackout_fallback_grace_until_ms = 0;
+                }
                 return vec![id.to_string()];
             }
         }
@@ -423,7 +489,7 @@ mod tests {
 
         // Manual blackout respects grace period, ignores input on other monitor, wakes on input in blacked-out monitor
         let prot = vec!["MON_1".to_string()];
-        engine.set_manual_blackout(true, &prot, 30_000);
+        engine.set_manual_blackout(true, &prot, HashSet::new(), 30_000);
         let d_blk = engine.evaluate_monitor(
             &mon_sdr,
             &cfg,
@@ -445,5 +511,35 @@ mod tests {
             vec!["MON_1".to_string()]
         );
         assert!(!engine.manual_blackout);
+    }
+
+    #[test]
+    fn manual_blackout_suppresses_held_hotkey_repeats_and_releases() {
+        let mut engine = AutoDimEngine::default();
+        let prot = vec!["MON_1".to_string()];
+        let held = HashSet::from([0x11u16, 0x12u16, b'P' as u16]); // Ctrl + Alt + P
+
+        engine.set_manual_blackout(true, &prot, held, 10_000);
+        assert!(engine.manual_blackout);
+
+        // Held keys remain suppressed even past initial 400ms grace while still held
+        assert!(engine.is_blackout_key_suppressed(0x11));
+        assert!(engine.is_blackout_key_suppressed(0x12));
+        assert!(engine.is_blackout_key_suppressed(b'P' as u16));
+        assert!(!engine.is_blackout_key_suppressed(0x20)); // Spacebar is not suppressed
+        assert!(engine.is_blackout_fallback_in_grace(10_800));
+
+        // Releasing P removes it from held keys and arms the 250ms fallback settle window
+        engine.on_blackout_key_released(b'P' as u16, 10_800);
+        assert!(!engine.is_blackout_key_suppressed(b'P' as u16));
+        assert!(engine.is_blackout_key_suppressed(0x11));
+        assert!(engine.is_blackout_fallback_in_grace(10_900));
+
+        // Releasing remaining keys via sync_blackout_held_keys clears held keys and keeps settle window for 250ms
+        engine.sync_blackout_held_keys(11_000, |_| false);
+        assert!(!engine.is_blackout_key_suppressed(0x11));
+        assert!(!engine.is_blackout_key_suppressed(0x12));
+        assert!(engine.is_blackout_fallback_in_grace(11_200));
+        assert!(!engine.is_blackout_fallback_in_grace(11_250));
     }
 }

@@ -1,5 +1,5 @@
 use crate::monitors::MonitorInfo;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT};
@@ -41,6 +41,33 @@ pub enum InputEvent {
         is_address_bar_shortcut: bool,
         tick_ms: u64,
     },
+    KeyRelease {
+        vkey: u16,
+        tick_ms: u64,
+    },
+}
+
+pub fn canonicalize_vkey(vkey: u16) -> u16 {
+    match vkey {
+        0xA0 | 0xA1 => 0x10, // VK_LSHIFT / VK_RSHIFT -> VK_SHIFT
+        0xA2 | 0xA3 => 0x11, // VK_LCONTROL / VK_RCONTROL -> VK_CONTROL
+        0xA4 | 0xA5 => 0x12, // VK_LMENU / VK_RMENU -> VK_MENU
+        _ => vkey,
+    }
+}
+
+pub fn is_vkey_currently_down(vkey: u16) -> bool {
+    unsafe { (GetAsyncKeyState(canonicalize_vkey(vkey) as i32) as u16 & 0x8000) != 0 }
+}
+
+pub fn currently_pressed_keyboard_vkeys() -> HashSet<u16> {
+    let mut pressed = HashSet::new();
+    for vk in 0x08u16..=0xFEu16 {
+        if unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 } {
+            pressed.insert(canonicalize_vkey(vk));
+        }
+    }
+    pressed
 }
 
 pub unsafe fn register_raw_input(hwnd: HWND) {
@@ -152,9 +179,9 @@ pub unsafe fn handle_wm_input(lparam: LPARAM) -> Option<InputEvent> {
 
     if raw.header.dwType == RIM_TYPEKEYBOARD.0 {
         let kb = raw.data.keyboard;
-        // Ignore key-up events
+        let vkey = canonicalize_vkey(kb.VKey);
         if (kb.Flags as u32 & RI_KEY_BREAK) != 0 {
-            return None;
+            return Some(InputEvent::KeyRelease { vkey, tick_ms });
         }
         let fg = GetForegroundWindow();
         let fg_hmon = if !fg.is_invalid() {
@@ -162,7 +189,6 @@ pub unsafe fn handle_wm_input(lparam: LPARAM) -> Option<InputEvent> {
         } else {
             0
         };
-        let vkey = kb.VKey;
         let ctrl = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
         let alt = (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0;
         let is_address_bar_shortcut = (ctrl && (vkey == VK_L.0 || vkey == VK_T.0 || vkey == VK_K.0))
@@ -232,6 +258,7 @@ fn find_monitor_id(monitors: &[MonitorInfo], hmonitor: isize, pt: Option<(i32, i
 pub struct ActivityTracker {
     per_monitor_last_active_ms: HashMap<String, u64>,
     global_last_active_ms: u64,
+    last_raw_input_seen_ms: u64,
     dimmed_cursor_anchor: HashMap<String, (i32, i32)>,
     cursor_peek_until_ms: u64,
     last_address_bar_shortcut_ms: u64,
@@ -244,12 +271,17 @@ impl ActivityTracker {
         Self {
             per_monitor_last_active_ms: HashMap::new(),
             global_last_active_ms: now_ms,
+            last_raw_input_seen_ms: 0,
             dimmed_cursor_anchor: HashMap::new(),
             cursor_peek_until_ms: 0,
             last_address_bar_shortcut_ms: 0,
             last_seen_sys_input_ms: now_ms,
             last_seen_cursor_xy: (i32::MIN, i32::MIN),
         }
+    }
+
+    pub fn record_raw_input_seen(&mut self, tick_ms: u64) {
+        self.last_raw_input_seen_ms = self.last_raw_input_seen_ms.max(tick_ms);
     }
 
     pub fn ensure_monitor(&mut self, monitor_id: &str, now_ms: u64) {
@@ -282,6 +314,13 @@ impl ActivityTracker {
         click_only_wake: bool,
     ) -> InputOutcome {
         let mut outcome = InputOutcome::default();
+        let ev_tick_ms = match ev {
+            InputEvent::MouseMove { tick_ms, .. }
+            | InputEvent::MouseClick { tick_ms, .. }
+            | InputEvent::KeyPress { tick_ms, .. }
+            | InputEvent::KeyRelease { tick_ms, .. } => *tick_ms,
+        };
+        self.record_raw_input_seen(ev_tick_ms);
 
         match ev {
             InputEvent::MouseMove {
@@ -356,6 +395,7 @@ impl ActivityTracker {
                     }
                 }
             }
+            InputEvent::KeyRelease { .. } => {}
         }
         outcome
     }
@@ -403,7 +443,9 @@ impl ActivityTracker {
         self.last_seen_sys_input_ms = sys_last_ms;
 
         // If Raw Input already processed this recent input, skip duplicate work
-        if self.global_last_active_ms >= sys_last_ms.saturating_sub(250) {
+        if self.last_raw_input_seen_ms.max(self.global_last_active_ms)
+            >= sys_last_ms.saturating_sub(250)
+        {
             self.last_seen_cursor_xy = (cx, cy);
             return outcome;
         }
@@ -419,6 +461,7 @@ impl ActivityTracker {
                 hmonitor: chmon,
                 tick_ms: sys_last_ms,
             };
+            let prev_raw = self.last_raw_input_seen_ms;
             outcome = self.on_input(
                 &ev,
                 monitors,
@@ -426,6 +469,7 @@ impl ActivityTracker {
                 wake_all_together,
                 click_only_wake,
             );
+            self.last_raw_input_seen_ms = prev_raw;
         } else {
             // Keyboard press or mouse click without cursor movement
             let target_hmon = if fg_hmonitor != 0 { fg_hmonitor } else { chmon };
@@ -632,5 +676,54 @@ mod tests {
         let out_mouse = tracker.apply_system_input_tick(60_000, 101, &mons, &prot, false, false, (450, 400, 101));
         assert!(out_mouse.real_mouse_moved);
         assert_eq!(tracker.idle_sec_for("MON_1", 60_000), 0);
+    }
+
+    #[test]
+    fn canonicalize_vkey_maps_sided_modifiers() {
+        assert_eq!(canonicalize_vkey(0xA0), 0x10);
+        assert_eq!(canonicalize_vkey(0xA1), 0x10);
+        assert_eq!(canonicalize_vkey(0xA2), 0x11);
+        assert_eq!(canonicalize_vkey(0xA3), 0x11);
+        assert_eq!(canonicalize_vkey(0xA4), 0x12);
+        assert_eq!(canonicalize_vkey(0xA5), 0x12);
+        assert_eq!(canonicalize_vkey(b'P' as u16), b'P' as u16);
+    }
+
+    #[test]
+    fn key_release_does_not_wake_or_trigger_system_fallback() {
+        let mons = test_monitors();
+        let prot = vec!["MON_1".to_string()];
+        let mut tracker = ActivityTracker::new(1000);
+        tracker.ensure_monitor("MON_1", 1000);
+        tracker.apply_system_input_tick(1000, 101, &mons, &prot, false, false, (400, 400, 101));
+
+        // KeyRelease > 250ms later should not wake monitor or mark clicked_or_keyed
+        let out_rel = tracker.on_input(
+            &InputEvent::KeyRelease {
+                vkey: 0x11,
+                tick_ms: 5000,
+            },
+            &mons,
+            &prot,
+            false,
+            false,
+        );
+        assert!(!out_rel.clicked_or_keyed);
+        assert!(!out_rel.real_mouse_moved);
+        assert_eq!(tracker.idle_sec_for("MON_1", 5000), 4);
+
+        // Subsequent GetLastInputInfo tick at 5000ms must be recognized as already seen by Raw Input
+        let out_sys = tracker.apply_system_input_tick(
+            5000,
+            101,
+            &mons,
+            &prot,
+            false,
+            false,
+            (400, 400, 101),
+        );
+        assert!(!out_sys.clicked_or_keyed);
+        assert!(!out_sys.real_mouse_moved);
+        assert_eq!(tracker.idle_sec_for("MON_1", 5000), 4);
     }
 }

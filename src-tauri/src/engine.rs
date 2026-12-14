@@ -1,7 +1,10 @@
 use crate::config::{
     portable_dir, save_config_to, save_state_to, AppConfig, DebugLogController, RuntimeState,
 };
-use crate::context::input::{current_cursor_pos, ActivityTracker};
+use crate::context::input::{
+    current_cursor_pos, currently_pressed_keyboard_vkeys, is_vkey_currently_down, ActivityTracker,
+    InputEvent,
+};
 use crate::context::media::{query_media_snapshot, MediaSnapshot};
 use crate::context::power::PowerRequestChecker;
 use crate::context::{
@@ -266,6 +269,18 @@ fn run_engine_loop(
         for ev in pending_win32 {
             match ev {
                 Win32Event::Input(inp) => {
+                    match inp {
+                        InputEvent::KeyRelease { vkey, .. } => {
+                            auto_dim.on_blackout_key_released(vkey, now_ms);
+                        }
+                        InputEvent::KeyPress { vkey, tick_ms, .. }
+                            if auto_dim.is_blackout_key_suppressed(vkey) =>
+                        {
+                            activity.record_raw_input_seen(tick_ms);
+                            continue;
+                        }
+                        _ => {}
+                    }
                     let cfg = shared.config.read();
                     let out = activity.on_input(
                         &inp,
@@ -276,9 +291,9 @@ fn run_engine_loop(
                     );
                     if out.clicked_or_keyed || out.real_mouse_moved {
                         let pos = match inp {
-                            crate::context::input::InputEvent::MouseMove { x, y, .. }
-                            | crate::context::input::InputEvent::MouseClick { x, y, .. } => (x, y),
-                            crate::context::input::InputEvent::KeyPress { .. } => {
+                            InputEvent::MouseMove { x, y, .. }
+                            | InputEvent::MouseClick { x, y, .. } => (x, y),
+                            InputEvent::KeyPress { .. } | InputEvent::KeyRelease { .. } => {
                                 let c = current_cursor_pos();
                                 (c.0, c.1)
                             }
@@ -452,22 +467,32 @@ fn run_engine_loop(
                 EngineCmd::SetManualDim(v) => {
                     auto_dim.manual_dim = v;
                     if v {
-                        auto_dim.set_manual_blackout(false, &[], now_ms);
+                        auto_dim.set_manual_blackout(false, &[], HashSet::new(), now_ms);
                     }
                 }
                 EngineCmd::ToggleManualDim => {
                     auto_dim.manual_dim = !auto_dim.manual_dim;
                     if auto_dim.manual_dim {
-                        auto_dim.set_manual_blackout(false, &[], now_ms);
+                        auto_dim.set_manual_blackout(false, &[], HashSet::new(), now_ms);
                     }
                 }
                 EngineCmd::SetManualBlackout(v) => {
                     let prot_ids = shared.config.read().monitors.protected_ids.clone();
-                    auto_dim.set_manual_blackout(v, &prot_ids, now_ms);
+                    let held = if v {
+                        currently_pressed_keyboard_vkeys()
+                    } else {
+                        HashSet::new()
+                    };
+                    auto_dim.set_manual_blackout(v, &prot_ids, held, now_ms);
                 }
                 EngineCmd::ToggleManualBlackout => {
                     let prot_ids = shared.config.read().monitors.protected_ids.clone();
-                    auto_dim.toggle_manual_blackout(&prot_ids, now_ms);
+                    let held = if !auto_dim.manual_blackout {
+                        currently_pressed_keyboard_vkeys()
+                    } else {
+                        HashSet::new()
+                    };
+                    auto_dim.toggle_manual_blackout(&prot_ids, held, now_ms);
                 }
                 EngineCmd::ToggleHdr => {
                     let cfg = shared.config.read();
@@ -573,7 +598,7 @@ fn run_engine_loop(
                     taskbar_prot.restore_transparent_taskbars(&mut st);
                     preset_ctrl.restore_hdr_if_needed(&mut st, &monitors);
                     auto_dim.manual_dim = false;
-                    auto_dim.set_manual_blackout(false, &[], now_ms);
+                    auto_dim.set_manual_blackout(false, &[], HashSet::new(), now_ms);
                     auto_dim.peek_active = false;
                     auto_dim.cancel_test_preview();
                     long_idle.on_user_activity(None, true, u64::MAX);
@@ -734,6 +759,7 @@ fn run_engine_loop(
         }
 
         // 4. Evaluate Auto-Dim, Browser, Taskbar, Zones, Long-Idle -> OverlaySpecs
+        auto_dim.sync_blackout_held_keys(now_ms, is_vkey_currently_down);
         let cursor_pos_full = current_cursor_pos();
         let cursor_xy = (cursor_pos_full.0, cursor_pos_full.1);
         let fallback_out = activity.sync_from_system_fallback(
@@ -743,7 +769,11 @@ fn run_engine_loop(
             cfg_snap.auto_dim.click_only_wake,
             cursor_pos_full,
         );
-        if fallback_out.clicked_or_keyed || fallback_out.real_mouse_moved {
+        let suppress_fallback_key = fallback_out.clicked_or_keyed
+            && !fallback_out.real_mouse_moved
+            && auto_dim.is_blackout_fallback_in_grace(now_ms);
+        if !suppress_fallback_key && (fallback_out.clicked_or_keyed || fallback_out.real_mouse_moved)
+        {
             let fallback_mon = monitors
                 .iter()
                 .find(|m| m.rect.contains_point(cursor_xy.0, cursor_xy.1))
@@ -784,7 +814,7 @@ fn run_engine_loop(
                 &mut st,
             );
         }
-        if fallback_out.clicked_or_keyed {
+        if !suppress_fallback_key && fallback_out.clicked_or_keyed {
             auto_dim.peek_active = false;
         }
         let mut all_specs: Vec<OverlaySpec> = Vec::new();
@@ -1143,7 +1173,7 @@ fn handle_hotkey_action(
             desktop_icons.restore_if_needed(&mut st);
             taskbar_prot.restore_transparent_taskbars(&mut st);
             auto_dim.manual_dim = false;
-            auto_dim.set_manual_blackout(false, &[], 0);
+            auto_dim.set_manual_blackout(false, &[], HashSet::new(), 0);
             auto_dim.peek_active = false;
         }
     }
