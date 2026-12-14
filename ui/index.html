@@ -1,11 +1,140 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" class="dark" style="background-color:#0B0C0F">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>OLED Veil</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background-color: #0b0c0f;
+      }
+
+      #veil-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background-color: #0b0c0f;
+        opacity: 1;
+        transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
+        user-select: none;
+      }
+
+      #veil-splash .veil-splash-logo {
+        width: 80px;
+        height: 80px;
+        animation: veil-splash-in 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      #veil-splash.veil-splash-exit {
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      #veil-splash.veil-splash-exit .veil-splash-logo {
+        transform: scale(0.96);
+      }
+
+      @keyframes veil-splash-in {
+        from {
+          opacity: 0;
+          transform: scale(0.94);
+        }
+        to {
+          opacity: 1;
+          transform: scale(1);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        #veil-splash .veil-splash-logo {
+          animation: none;
+          transition: none;
+        }
+        #veil-splash {
+          transition-duration: 80ms;
+        }
+      }
+    </style>
   </head>
   <body class="bg-[#0B0C0F] text-zinc-100 antialiased selection:bg-[#14B8A6]/30 selection:text-teal-200">
+    <div id="veil-splash" aria-hidden="true">
+      <svg
+        class="veil-splash-logo"
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox="0 0 256 256"
+        width="80"
+        height="80"
+      >
+        <defs>
+          <linearGradient id="splash-arcGlow" x1="8" y1="0" x2="248" y2="0" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stop-color="#FF1736" stop-opacity="0" />
+            <stop offset="0.16" stop-color="#FF1736" stop-opacity="1" />
+            <stop offset="0.33" stop-color="#00FF6A" stop-opacity="1" />
+            <stop offset="0.50" stop-color="#0088FF" stop-opacity="1" />
+            <stop offset="0.67" stop-color="#00FF6A" stop-opacity="1" />
+            <stop offset="0.84" stop-color="#FF1736" stop-opacity="1" />
+            <stop offset="1" stop-color="#FF1736" stop-opacity="0" />
+          </linearGradient>
+          <linearGradient id="splash-arcRim" x1="8" y1="0" x2="248" y2="0" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stop-color="#FF3B56" stop-opacity="0" />
+            <stop offset="0.16" stop-color="#FF3B56" stop-opacity="1" />
+            <stop offset="0.33" stop-color="#2EFF88" stop-opacity="1" />
+            <stop offset="0.50" stop-color="#299CFF" stop-opacity="1" />
+            <stop offset="0.67" stop-color="#2EFF88" stop-opacity="1" />
+            <stop offset="0.84" stop-color="#FF3B56" stop-opacity="1" />
+            <stop offset="1" stop-color="#FF3B56" stop-opacity="0" />
+          </linearGradient>
+          <mask id="splash-veil" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+            <rect width="256" height="256" fill="#fff" />
+            <circle cx="128" cy="-111" r="178" fill="#000" />
+          </mask>
+          <filter id="splash-glowWide" x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="10" />
+          </filter>
+          <filter id="splash-glowCore" x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="4" />
+          </filter>
+          <g id="splash-bars" stroke-width="32" stroke-linecap="round">
+            <line x1="40" y1="-20" x2="40" y2="137" stroke="#FF4757" />
+            <line x1="84" y1="-20" x2="84" y2="167" stroke="#45EB8B" />
+            <line x1="128" y1="-20" x2="128" y2="197" stroke="#3B9EFF" />
+            <line x1="172" y1="-20" x2="172" y2="167" stroke="#45EB8B" />
+            <line x1="216" y1="-20" x2="216" y2="137" stroke="#FF4757" />
+          </g>
+        </defs>
+        <g mask="url(#splash-veil)">
+          <use href="#splash-bars" />
+          <circle
+            cx="128"
+            cy="-111"
+            r="178"
+            fill="none"
+            stroke="url(#splash-arcGlow)"
+            stroke-width="24"
+            filter="url(#splash-glowWide)"
+            opacity="0.9"
+          />
+          <circle
+            cx="128"
+            cy="-111"
+            r="178"
+            fill="none"
+            stroke="url(#splash-arcGlow)"
+            stroke-width="12"
+            filter="url(#splash-glowCore)"
+            opacity="1"
+          />
+        </g>
+        <circle cx="128" cy="-111" r="178" fill="none" stroke="url(#splash-arcRim)" stroke-width="2.2" />
+      </svg>
+    </div>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

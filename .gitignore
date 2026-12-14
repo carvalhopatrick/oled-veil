@@ -44,3 +44,6 @@ lerna-debug.log*
 Thumbs.db
 Desktop.ini
 *.lnk
+
+# misc
+.todo

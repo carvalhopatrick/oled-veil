@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { api, type AppConfig, type LiveSnapshot } from './api/veil';
   import Sidebar, { type NavSection } from './components/Sidebar.svelte';
   import MonitorsPage from './pages/MonitorsPage.svelte';
@@ -16,14 +16,51 @@
   let snapshot = $state<LiveSnapshot | null>(null);
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
+  const MIN_SPLASH_MS = 220;
+
+  function dismissSplash() {
+    const splash = document.getElementById('veil-splash');
+    if (!splash || splash.dataset.dismissing) return;
+    splash.dataset.dismissing = '1';
+
+    const remaining = Math.max(0, MIN_SPLASH_MS - performance.now());
+    const startFade = () => {
+      requestAnimationFrame(() => {
+        splash.classList.add('veil-splash-exit');
+        let cleaned = false;
+        const cleanup = () => {
+          if (cleaned) return;
+          cleaned = true;
+          splash.remove();
+        };
+        splash.addEventListener('transitionend', cleanup, { once: true });
+        setTimeout(cleanup, 320);
+      });
+    };
+
+    if (remaining > 0) {
+      setTimeout(startFade, remaining);
+    } else {
+      startFade();
+    }
+  }
+
   onMount(() => {
     let unlistenTick: (() => void) | null = null;
     let unlistenCfg: (() => void) | null = null;
 
-    Promise.all([api.getConfig(), api.getLiveSnapshot()]).then(([cfg, snap]) => {
-      config = cfg;
-      snapshot = snap;
-    });
+    Promise.all([api.getConfig(), api.getLiveSnapshot()])
+      .then(async ([cfg, snap]) => {
+        config = cfg;
+        snapshot = snap;
+        await tick();
+      })
+      .catch((err) => {
+        console.error('Failed to load initial OLED Veil state:', err);
+      })
+      .finally(() => {
+        dismissSplash();
+      });
 
     api.onStatusTick((snap) => (snapshot = snap)).then((u) => (unlistenTick = u));
     api

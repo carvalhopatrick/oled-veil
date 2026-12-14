@@ -5,7 +5,13 @@ use crossbeam_channel::Sender;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use tauri::{AppHandle, LogicalSize, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent, Wry};
+use tauri::window::Color;
+use tauri::{
+    AppHandle, LogicalSize, Manager, State, Theme, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    Wry,
+};
+
+const SETTINGS_BG_COLOR: Color = Color(11, 12, 15, 255); // #0B0C0F
 
 pub struct IpcState {
     pub shared: Arc<SharedAppState>,
@@ -38,6 +44,8 @@ pub fn open_settings_window(
         .inner_size(w, h)
         .min_inner_size(780.0, 540.0)
         .resizable(true)
+        .theme(Some(Theme::Dark))
+        .background_color(SETTINGS_BG_COLOR)
         .data_directory(webview_data_dir)
         .build()?;
 
