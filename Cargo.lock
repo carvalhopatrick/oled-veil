@@ -2311,7 +2311,7 @@ dependencies = [
 
 [[package]]
 name = "oled-veil"
-version = "1.1.0"
+version = "1.1.2"
 dependencies = [
  "anyhow",
  "chrono",
