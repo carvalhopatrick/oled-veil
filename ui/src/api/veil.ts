@@ -154,6 +154,7 @@ export interface SystemConfig {
   start_with_windows: boolean;
   hide_tray_icon: boolean;
   debug_logging: boolean;
+  notify_updates: boolean;
 }
 
 export interface AppConfig {
@@ -192,6 +193,20 @@ export interface MonitorLiveStatus {
   current_dim_percent: number;
 }
 
+export type UpdateCheckState = 'idle' | 'checking' | 'up_to_date' | 'update_available' | 'error';
+
+export interface UpdateStatus {
+  state: UpdateCheckState;
+  current_version: string;
+  build_date: string;
+  latest_version: string | null;
+  latest_tag: string | null;
+  latest_published_at: string | null;
+  latest_url: string | null;
+  is_prerelease: boolean;
+  error: string | null;
+}
+
 export interface LiveSnapshot {
   monitors: MonitorLiveStatus[];
   paused: boolean;
@@ -206,6 +221,7 @@ export interface LiveSnapshot {
   pixel_refresh_elapsed: string;
   pixel_refresh_target: string;
   any_hdr_supported: boolean;
+  update_status: UpdateStatus;
 }
 
 export interface RunningAppInfo {
@@ -237,6 +253,8 @@ export const api = {
   exportConfig: () => invoke<boolean>('export_config'),
   openLogFolder: () => invoke<void>('open_log_folder'),
   pickExeFile: () => invoke<string | null>('pick_exe_file'),
+  checkForUpdates: () => invoke<void>('action_check_for_updates'),
+  openExternalUrl: (url: string) => invoke<void>('open_external_url', { url }),
   onStatusTick: (cb: (snap: LiveSnapshot) => void): Promise<UnlistenFn> =>
     listen<LiveSnapshot>('veil://status-tick', (e) => cb(e.payload)),
   onConfigChanged: (cb: () => void): Promise<UnlistenFn> =>

@@ -9,14 +9,16 @@
     | 'zones'
     | 'oled_care'
     | 'presets_rules'
-    | 'hotkeys_system';
+    | 'hotkeys_system'
+    | 'about_updates';
 
   interface Props {
     active: NavSection;
     snapshot: LiveSnapshot | null;
+    hasUpdate?: boolean;
     onselect: (section: NavSection) => void;
   }
-  let { active, snapshot, onselect }: Props = $props();
+  let { active, snapshot, hasUpdate = false, onselect }: Props = $props();
 
   const items: { id: NavSection; label: string; badge?: string }[] = [
     { id: 'monitors', label: 'Monitors / Status' },
@@ -27,6 +29,7 @@
     { id: 'oled_care', label: 'Panel Care' },
     { id: 'presets_rules', label: 'Presets / Rules' },
     { id: 'hotkeys_system', label: 'Hotkeys / System' },
+    { id: 'about_updates', label: 'About / Updates' },
   ];
 
   let statusPill = $derived.by(() => {
@@ -64,6 +67,13 @@
           : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'}"
       >
         <span>{item.label}</span>
+        {#if item.id === 'about_updates' && hasUpdate}
+          <span
+            class="h-2 w-2 shrink-0 rounded-full bg-orange-400 shadow-[0_0_8px_rgba(251,146,60,0.8)]"
+            title="New version available"
+            aria-label="New version available"
+          ></span>
+        {/if}
       </button>
     {/each}
   </nav>

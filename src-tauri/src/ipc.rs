@@ -10,6 +10,10 @@ use tauri::{
     AppHandle, LogicalSize, Manager, State, Theme, WebviewUrl, WebviewWindowBuilder, WindowEvent,
     Wry,
 };
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const SETTINGS_BG_COLOR: Color = Color(11, 12, 15, 255); // #0B0C0F
 
@@ -238,4 +242,36 @@ pub fn pick_exe_file() -> Option<String> {
                 .and_then(|n| n.to_str())
                 .map(|s| s.to_ascii_lowercase())
         })
+}
+
+#[tauri::command]
+pub fn action_check_for_updates(state: State<'_, IpcState>) {
+    let _ = state
+        .engine_tx
+        .send(EngineCmd::CheckForUpdates { notify_toast: false });
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    let allowed = trimmed == "https://ko-fi.com/C8Q22CCME3"
+        || trimmed == "https://github.com/carvalhopatrick/oled-veil"
+        || trimmed.starts_with("https://github.com/carvalhopatrick/oled-veil/");
+    if !allowed {
+        return Err("URL is not allowed".to_string());
+    }
+    unsafe {
+        let res = ShellExecuteW(
+            HWND::default(),
+            w!("open"),
+            &HSTRING::from(trimmed),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        );
+        if (res.0 as isize) <= 32 {
+            return Err("Failed to open browser".to_string());
+        }
+    }
+    Ok(())
 }

@@ -10,11 +10,15 @@
   import OledCarePage from './pages/OledCarePage.svelte';
   import PresetsRulesPage from './pages/PresetsRulesPage.svelte';
   import HotkeysSystemPage from './pages/HotkeysSystemPage.svelte';
+  import AboutUpdatesPage from './pages/AboutUpdatesPage.svelte';
 
   let activeSection = $state<NavSection>('monitors');
   let config = $state<AppConfig | null>(null);
   let snapshot = $state<LiveSnapshot | null>(null);
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  let hasUpdate = $derived(
+    Boolean(config?.system.notify_updates && snapshot?.update_status.state === 'update_available'),
+  );
 
   const MIN_SPLASH_MS = 220;
 
@@ -85,7 +89,7 @@
 </script>
 
 <div class="flex h-full w-full overflow-hidden bg-[#0B0C0F] text-zinc-100">
-  <Sidebar active={activeSection} {snapshot} onselect={(s) => (activeSection = s)} />
+  <Sidebar active={activeSection} {snapshot} {hasUpdate} onselect={(s) => (activeSection = s)} />
 
   <main class="flex-1 overflow-y-auto p-6">
     {#if !config}
@@ -146,6 +150,8 @@
             onchange={handleConfigChange}
             onreset={() => api.resetSection('hotkeys_system')}
           />
+        {:else if activeSection === 'about_updates'}
+          <AboutUpdatesPage {config} {snapshot} onchange={handleConfigChange} />
         {/if}
       </div>
     {/if}

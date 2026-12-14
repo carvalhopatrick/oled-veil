@@ -24,6 +24,9 @@ use crate::monitors::{
 };
 use crate::overlay::{IdentifyDisplayItem, OverlaySpec, Win32Cmd, Win32Event, Win32Handle};
 use crate::tray::TrayController;
+use crate::updater::{
+    check_for_updates_now, send_update_toast, UpdateCheckState, UpdateStatus, RELEASES_PAGE_URL,
+};
 use crate::watchdog::WatchdogController;
 use crossbeam_channel::{Receiver, Sender};
 use parking_lot::RwLock;
@@ -76,6 +79,7 @@ pub struct LiveSnapshot {
     pub pixel_refresh_elapsed: String,
     pub pixel_refresh_target: String,
     pub any_hdr_supported: bool,
+    pub update_status: UpdateStatus,
 }
 
 #[derive(Debug, Clone)]
@@ -113,6 +117,8 @@ pub enum EngineCmd {
     ImportConfig(AppConfig),
     SaveWindowSize(u32, u32),
     EnsureRawInput,
+    CheckForUpdates { notify_toast: bool },
+    RefreshSnapshot,
     Quit,
 }
 
@@ -121,6 +127,8 @@ pub struct SharedAppState {
     pub runtime_state: RwLock<RuntimeState>,
     pub live_snapshot: RwLock<LiveSnapshot>,
     pub monitors: RwLock<Vec<MonitorInfo>>,
+    pub update_status: RwLock<UpdateStatus>,
+    pub update_check_running: AtomicBool,
     pub settings_open: AtomicBool,
     pub quitting: AtomicBool,
     pub log_ctrl: DebugLogController,
@@ -204,6 +212,11 @@ fn run_engine_loop(
 
     // Re-claim Raw Input after Tauri/tao event loop initializes
     win32.send(Win32Cmd::EnsureRawInput);
+
+    // Optional startup update check (runs asynchronously after a short delay)
+    if shared.config.read().system.notify_updates {
+        spawn_update_check_thread(shared.clone(), cmd_tx.clone(), dir.clone(), 3_000, true);
+    }
 
     let initial_tray_snap = EngineSnapshot {
         paused: false,
@@ -601,6 +614,18 @@ fn run_engine_loop(
                 }
                 EngineCmd::EnsureRawInput => {
                     win32.send(Win32Cmd::EnsureRawInput);
+                }
+                EngineCmd::CheckForUpdates { notify_toast } => {
+                    spawn_update_check_thread(
+                        shared.clone(),
+                        cmd_tx.clone(),
+                        dir.clone(),
+                        0,
+                        notify_toast,
+                    );
+                }
+                EngineCmd::RefreshSnapshot => {
+                    last_ui_emit = Instant::now() - Duration::from_millis(500);
                 }
                 EngineCmd::Quit => {
                     shared.quitting.store(true, Ordering::SeqCst);
@@ -1030,6 +1055,7 @@ fn run_engine_loop(
             pixel_refresh_elapsed: pr_elapsed.clone(),
             pixel_refresh_target: pr_target.clone(),
             any_hdr_supported: any_hdr_sup,
+            update_status: shared.update_status.read().clone(),
         };
         *shared.live_snapshot.write() = live.clone();
 
@@ -1197,4 +1223,78 @@ pub fn sync_start_with_windows(enable: bool) {
         }
         let _ = RegCloseKey(hkey);
     }
+}
+
+fn spawn_update_check_thread(
+    shared: Arc<SharedAppState>,
+    cmd_tx: Sender<EngineCmd>,
+    dir: std::path::PathBuf,
+    delay_ms: u64,
+    notify_toast: bool,
+) {
+    if shared
+        .update_check_running
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+
+    {
+        let next = shared.update_status.read().checking();
+        *shared.update_status.write() = next;
+    }
+    let _ = cmd_tx.send(EngineCmd::RefreshSnapshot);
+
+    let _ = std::thread::Builder::new()
+        .name("oled-veil-updater".to_string())
+        .spawn(move || {
+            let mut remaining = delay_ms;
+            while remaining > 0 {
+                if shared.quitting.load(Ordering::Acquire) {
+                    shared.update_check_running.store(false, Ordering::Release);
+                    return;
+                }
+                let step = remaining.min(250);
+                std::thread::sleep(Duration::from_millis(step));
+                remaining -= step;
+            }
+
+            if shared.quitting.load(Ordering::Acquire) {
+                shared.update_check_running.store(false, Ordering::Release);
+                return;
+            }
+
+            let result = check_for_updates_now();
+            *shared.update_status.write() = result.clone();
+
+            if notify_toast
+                && result.state == UpdateCheckState::UpdateAvailable
+                && shared.config.read().system.notify_updates
+            {
+                if let Some(tag) = result.latest_tag.as_deref() {
+                    let should_toast = {
+                        let mut st = shared.runtime_state.write();
+                        if st.last_notified_update_tag != tag {
+                            st.last_notified_update_tag = tag.to_string();
+                            let _ = save_state_to(&dir, &st);
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if should_toast {
+                        let url = result.latest_url.as_deref().unwrap_or(RELEASES_PAGE_URL);
+                        unsafe {
+                            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                            send_update_toast(tag, url);
+                            CoUninitialize();
+                        }
+                    }
+                }
+            }
+
+            shared.update_check_running.store(false, Ordering::Release);
+            let _ = cmd_tx.send(EngineCmd::RefreshSnapshot);
+        });
 }

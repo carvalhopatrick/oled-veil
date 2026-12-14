@@ -1,7 +1,7 @@
 <p align="center"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="src-tauri/icons/logo-neutral-swapped-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="src-tauri/icons/logo-neutral-swapped-light.svg">
-  <img src="src-tauri/icons/logo-neutral-swapped-light.svg" alt="OLED Veil Logo" width="300">
+  <source media="(prefers-color-scheme: dark)" srcset="ui/public/logo-neutral-swapped-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="ui/public/logo-neutral-swapped-light.svg">
+  <img src="ui/public/logo-neutral-swapped-light.svg" alt="OLED Veil Logo" width="300">
 </picture></p>
 
 

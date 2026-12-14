@@ -9,6 +9,7 @@ mod ipc;
 mod monitors;
 mod overlay;
 mod tray;
+mod updater;
 mod watchdog;
 
 use config::{load_config_from, load_state_from, portable_dir, DebugLogController};
@@ -111,8 +112,11 @@ fn main() {
             pixel_refresh_elapsed: "0h 0m".to_string(),
             pixel_refresh_target: "4h 0m".to_string(),
             any_hdr_supported: false,
+            update_status: updater::UpdateStatus::initial(),
         }),
         monitors: RwLock::new(Vec::new()),
+        update_status: RwLock::new(updater::UpdateStatus::initial()),
+        update_check_running: AtomicBool::new(false),
         settings_open: AtomicBool::new(false),
         quitting: AtomicBool::new(false),
         log_ctrl,
@@ -158,6 +162,8 @@ fn main() {
             ipc::export_config,
             ipc::open_log_folder,
             ipc::pick_exe_file,
+            ipc::action_check_for_updates,
+            ipc::open_external_url,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

@@ -7,7 +7,7 @@ use windows::Win32::System::Registry::{
     RegCreateKeyExW, RegSetValueExW, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 
-const AUMID: &str = "OledVeil.App";
+pub(crate) const AUMID: &str = "OledVeil.App";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -108,7 +108,7 @@ impl PixelRefreshTracker {
     }
 }
 
-fn ensure_aumid_registered() {
+pub(crate) fn ensure_aumid_registered() {
     unsafe {
         let subkey = w!("Software\\Classes\\AppUserModelId\\OledVeil.App");
         let mut hkey = windows::Win32::System::Registry::HKEY::default();

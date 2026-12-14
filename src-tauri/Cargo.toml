@@ -53,6 +53,7 @@ features = [
   "Win32_Security",
   "Win32_Media_Audio",
   "Win32_Media_Audio_Endpoints",
+  "Win32_Networking_WinHttp",
   "Media_Control",
   "UI_Notifications",
   "Data_Xml_Dom",

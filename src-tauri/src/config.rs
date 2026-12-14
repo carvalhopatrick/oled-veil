@@ -513,12 +513,24 @@ impl Default for HotkeysConfig {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct SystemConfig {
     pub start_with_windows: bool,
     pub hide_tray_icon: bool,
     pub debug_logging: bool,
+    pub notify_updates: bool,
+}
+
+impl Default for SystemConfig {
+    fn default() -> Self {
+        Self {
+            start_with_windows: false,
+            hide_tray_icon: false,
+            debug_logging: false,
+            notify_updates: true,
+        }
+    }
 }
 
 impl AppConfig {
@@ -627,8 +639,13 @@ impl AppConfig {
                 self.rules = def.rules;
             }
             "hotkeys_system" => {
+                let keep_notify_updates = self.system.notify_updates;
                 self.hotkeys = def.hotkeys;
                 self.system = def.system;
+                self.system.notify_updates = keep_notify_updates;
+            }
+            "about_updates" => {
+                self.system.notify_updates = def.system.notify_updates;
             }
             "all" => *self = def,
             _ => {}
@@ -671,6 +688,7 @@ pub struct RuntimeState {
     pub dirty_hdr_restore: Vec<DirtyHdrEntry>,
     pub settings_window_width: Option<u32>,
     pub settings_window_height: Option<u32>,
+    pub last_notified_update_tag: String,
 }
 
 impl RuntimeState {
