@@ -1,10 +1,8 @@
-# OLED Veil
-
 <p align="center">
-  <img src="src-tauri/icons/icon.svg" alt="OLED Veil Icon" width="250">
+  <img src="src-tauri/icons/logo.svg" alt="OLED Veil Icon" width="250">
 </p>
 
-🍃 A lightweight, portable Windows utility for preventing OLED burn-in -- so your taskbar doesn't become a permanent part of your wallpaper.
+<p align="center">A lightweight, portable Windows utility for preventing OLED burn-in -- so your taskbar doesn't become a permanent part of your wallpaper.</p>
 
 ## Features
 
