@@ -45,7 +45,8 @@
 <aside class="flex w-56 shrink-0 flex-col border-r border-white/7 bg-[#101217] p-3">
   <div class="mb-3 border-b border-white/7 px-3 pt-1.5 pb-4">
     <div class="font-brand text-lg font-semibold uppercase tracking-[0.22em] whitespace-nowrap select-none">
-      <span class="text-zinc-100">OLED</span> <span class="text-[#2DD4BF]">VEIL</span>
+      <span class="text-zinc-100">OLED</span>
+      <span class="veil-r">V</span><span class="veil-g">E</span><span class="veil-b">I</span><span class="veil-r">L</span>
     </div>
   </div>
 
@@ -73,3 +74,18 @@
     </div>
   </div>
 </aside>
+
+<style>
+  .veil-r {
+    color: #ff4757;
+    text-shadow: 0 0 10px rgba(255, 71, 87, 0.65);
+  }
+  .veil-g {
+    color: #45eb8b;
+    text-shadow: 0 0 10px rgba(69, 235, 139, 0.65);
+  }
+  .veil-b {
+    color: #3b9eff;
+    text-shadow: 0 0 10px rgba(59, 158, 255, 0.65);
+  }
+</style>
