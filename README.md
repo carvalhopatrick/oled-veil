@@ -1,6 +1,9 @@
-<p align="center">
-  <img src="src-tauri/icons/logo.svg" alt="OLED Veil Icon" width="250">
-</p>
+<p align="center"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="src-tauri/icons/logo-neutral-swapped-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="src-tauri/icons/logo-neutral-swapped-light.svg">
+  <img src="src-tauri/icons/logo-neutral-swapped-light.svg" alt="OLED Veil Logo" width="300">
+</picture></p>
+
 
 <p align="center">A lightweight, portable Windows utility for preventing OLED burn-in -- so your taskbar doesn't become a permanent part of your wallpaper.</p>
 

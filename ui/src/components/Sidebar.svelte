@@ -47,6 +47,9 @@
     <div class="font-brand text-lg font-semibold uppercase tracking-[0.22em] whitespace-nowrap select-none">
       <span class="text-zinc-100">OLED</span>
       <span class="veil-r">V</span><span class="veil-g">E</span><span class="veil-b">I</span><span class="veil-r">L</span>
+          <!-- switched OLED / VEIL rgb glow effects -->
+            <!-- <span class="veil-r">O</span><span class="veil-g">L</span><span class="veil-b">E</span><span class="veil-r">D</span> -->
+            <!-- <span class="text-zinc-100">VEIL</span> -->
     </div>
   </div>
 

@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 288" width="1024" height="1152">
+  <!-- OLED Veil lockup (swapped: glowing RGBR OLED + neutral grey VEIL, for light and dark backgrounds) -->
+  <defs>
+    <linearGradient id="arcGlow" x1="8" y1="0" x2="248" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF1736" stop-opacity="0"/>
+      <stop offset="0.16" stop-color="#FF1736" stop-opacity="1"/>
+      <stop offset="0.33" stop-color="#00FF6A" stop-opacity="1"/>
+      <stop offset="0.50" stop-color="#0088FF" stop-opacity="1"/>
+      <stop offset="0.67" stop-color="#00FF6A" stop-opacity="1"/>
+      <stop offset="0.84" stop-color="#FF1736" stop-opacity="1"/>
+      <stop offset="1" stop-color="#FF1736" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="arcRim" x1="8" y1="0" x2="248" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF3B56" stop-opacity="0"/>
+      <stop offset="0.16" stop-color="#FF3B56" stop-opacity="1"/>
+      <stop offset="0.33" stop-color="#2EFF88" stop-opacity="1"/>
+      <stop offset="0.50" stop-color="#299CFF" stop-opacity="1"/>
+      <stop offset="0.67" stop-color="#2EFF88" stop-opacity="1"/>
+      <stop offset="0.84" stop-color="#FF3B56" stop-opacity="1"/>
+      <stop offset="1" stop-color="#FF3B56" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="veil" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+      <rect width="256" height="256" fill="#fff"/>
+      <circle cx="128" cy="-111" r="178" fill="#000"/>
+    </mask>
+    <filter id="glowWide" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+    <filter id="glowCore" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4"/>
+    </filter>
+    <filter id="textGlow" x="-40%" y="-80%" width="180%" height="260%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="6.5" result="blur"/>
+      <feComponentTransfer in="blur" result="glow">
+        <feFuncA type="linear" slope="0.65"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="glow"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <g id="bars" stroke-width="32" stroke-linecap="round">
+      <line x1="40"  y1="-20" x2="40"  y2="137" stroke="#FF4757"/>
+      <line x1="84"  y1="-20" x2="84"  y2="167" stroke="#45EB8B"/>
+      <line x1="128" y1="-20" x2="128" y2="197" stroke="#3B9EFF"/>
+      <line x1="172" y1="-20" x2="172" y2="167" stroke="#45EB8B"/>
+      <line x1="216" y1="-20" x2="216" y2="137" stroke="#FF4757"/>
+    </g>
+  </defs>
+
+  <g mask="url(#veil)">
+    <use href="#bars"/>
+    <!-- stronger, saturated downward light leak under the eclipse arc only -->
+    <circle cx="128" cy="-111" r="178" fill="none" stroke="url(#arcGlow)" stroke-width="24" filter="url(#glowWide)" opacity="0.9"/>
+    <circle cx="128" cy="-111" r="178" fill="none" stroke="url(#arcGlow)" stroke-width="12" filter="url(#glowCore)" opacity="1"/>
+  </g>
+  <!-- saturated crisp eclipse outline fading out at left/right edges -->
+  <circle cx="128" cy="-111" r="178" fill="none" stroke="url(#arcRim)" stroke-width="2.2"/>
+
+  <!-- Wordmark: space between OLED and VEIL centered at x=128; extra tracking on VEIL balances the narrow I -->
+  <g font-family="Bahnschrift, 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif" font-size="30" font-weight="600">
+    <text x="119" y="262" text-anchor="end" letter-spacing="6.6" filter="url(#textGlow)"><tspan fill="#FF4757">O</tspan><tspan fill="#45EB8B">L</tspan><tspan fill="#3B9EFF">E</tspan><tspan fill="#FF4757" letter-spacing="0">D</tspan></text>
+    <text x="137" y="262" text-anchor="start" fill="#f2f2f2" letter-spacing="11">VEI<tspan letter-spacing="0">L</tspan></text>
+  </g>
+</svg>
