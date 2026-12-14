@@ -4,12 +4,12 @@
   <img src="src-tauri/icons/icon.svg" alt="OLED Veil Icon" width="250">
 </p>
 
-A lightweight, portable Windows utility for preventing OLED burn-in. It runs in the background as a Rust/Win32 daemon and opens a Tauri v2 settings window only when you need it.
+🍃 A lightweight, portable Windows utility for preventing OLED burn-in -- so your taskbar doesn't become a permanent part of your wallpaper.
 
 ## Features
 
 ### Portable & lightweight
-- No installer, no non-sense. The executable is ~11 MB and consumes <7 MB of RAM (with the settings window closed.)
+- No installer, no-nonsense. The executable is ~11 MB and consumes <7 MB of RAM (with the settings window closed).
 
 ### Unified monitor selection
 - Pick which displays to protect in one place, and every feature automatically scopes itself to those monitors.
@@ -18,7 +18,7 @@ A lightweight, portable Windows utility for preventing OLED burn-in. It runs in 
 ### Auto-dimming
 - **Idle timers:** Independent, per-monitor timers with separate SDR and HDR dim levels and four contexts (desktop, normal games, competitive games, paused video).
 - **Per-monitor wake:** Undim only the screen you're working on, or all together? Your choice.
-- **Media playback detection:** The app won't interrupt your Youtube binge-watching. Media is detected via Windows GSMTC and a WASAPI fallback that ignores audio-only players and short browser notification chimes.
+- **Media playback detection:** The app won't interrupt your YouTube binge-watching. Media is detected via Windows GSMTC and a WASAPI fallback that ignores audio-only players and short browser notification chimes.
 - **Long-idle display off:** Choose between DDC/CI standby, Windows display sleep, or full-screen blackout.
 
 ### Browser toolbar & sidebar dimming
@@ -30,7 +30,7 @@ A lightweight, portable Windows utility for preventing OLED burn-in. It runs in 
 - Automatically hides desktop icons and blanks the cursor on protected monitors after an idle delay.
 
 ### Custom zones
-- Dim specific static UI regions (chat sidebars, tool panels, game HUDs) using rectangles, circles, edge-pinned panels, or inverted cutouts with hover undim.
+- Dim specific static UI regions (chat sidebars, tool panels, or the RPG minimap slowly engraving itself into your panel) using rectangles, circles, edge-pinned panels, or inverted cutouts with hover undim.
 - Includes an interactive on-screen overlay editor to pick a window and draw or resize zones directly.
 
 ### Per-app presets & HDR control
@@ -38,12 +38,12 @@ A lightweight, portable Windows utility for preventing OLED burn-in. It runs in 
 - Distinguishes true HDR from Windows Automatic Color Management (WCG/ACM) on Windows 11 24H2+ and automatically reverts preset HDR changes when deactivated or on exit.
 
 ### OLED care 
-- **Pixel refresh reminder:** Tracks active un-dimmed screen time across protected monitors and sends a Windows toast notification when your interval is reached.
+- **Pixel refresh reminder:** Tracks active un-dimmed screen time across protected monitors and sends a polite Windows toast when your panel has earned a spa.
 
 ### Hotkeys and Crash safety
 - **Hotkeys, tray & watchdog:** Configurable global hotkeys (including emergency restore), system tray quick toggles, and a lightweight `--watchdog` process that restores cursors, icons, taskbar opacity, and HDR state if the main process crashes or is killed.
 
-## Missing anything? 
+### Missing anything? 
 Feel free to open an issue to suggest a new feature.
 
 ## Architecture notes
@@ -61,18 +61,15 @@ Feel free to open an issue to suggest a new feature.
 
 - Windows 10/11, x86_64
 - Microsoft Edge WebView2 Runtime (pre-installed on Windows 11 and most Windows 10 installations; only used while the Settings window is open)
-
-## Installation
-
-- Grab the latest release [here](https://github.com/carvalhopatrick/oled-veil/releases).
-- Unzip it to a cool, dry place, away from direct sunlight.
-- Run and set it up. If you wish, enable "Start with Windows". Keep in mind that the config is stored at the same directory as the executable.
+- An OLED monitor (optional, though your IPS panel probably doesn't such emotional support)
 
 ## Usage
 
-1. Place `oled-veil.exe` in any folder where it has write permissions.
-2. Run `oled-veil.exe`. On manual launch, it opens the Settings window and creates `config.toml` and `state.toml` in the same folder (use `--minimized` or `--autostart` to start directly in the system tray, as *Start with Windows* does).
-3. Close the Settings window to leave the daemon running in the system tray. Click the tray icon or press `Ctrl+Alt+S` (default) to reopen Settings at any time. All changes apply live.
+1. Grab the latest release [here](https://github.com/carvalhopatrick/oled-veil/releases).
+2. Unzip it to a cool, dry place, away from direct sunlight, and where it has write permissions.
+3. Run `oled-veil.exe` and set it up. 
+  - On manual launch, it opens the Settings window and creates `config.toml` and `state.toml` in the same folder (use `--minimized` or `--autostart` to start directly in the system tray, as *Start with Windows* does).
+4. Close the Settings window to leave the daemon running in the system tray. Click the tray icon or press `Ctrl+Alt+S` (default) to reopen Settings at any time. All changes apply live.
 
 ## Building from source
 
