@@ -1,63 +1,54 @@
 # OLED Veil
 
-OLED Veil is a portable Windows utility for preventing OLED burn-in. It runs in the background as a Rust/Win32 daemon and opens a Tauri v2 settings window only when you need it.
+<p align="center">
+  <img src="src-tauri/icons/icon.svg" alt="OLED Veil Icon" width="250">
+</p>
 
-The app is built around one monitor list: you pick which displays to protect in a single place, and every feature (auto-dimming, browser dimming, taskbar dimming, custom zones, HDR presets, cursor hiding, and long-idle display off) automatically scopes itself to those monitors.
+A lightweight, portable Windows utility for preventing OLED burn-in. It runs in the background as a Rust/Win32 daemon and opens a Tauri v2 settings window only when you need it.
 
 ## Features
 
+### Portable & lightweight
+- No installer, no non-sense. The executable is ~11 MB and consumes <7 MB of RAM (with the settings window closed.)
+
 ### Unified monitor selection
-- Displays are tracked by their Windows hardware device path (`monitorDevicePath`) rather than monitor index, so unplugging, sleeping, or rearranging monitors does not mix up which screens are protected.
-- Disconnected monitors stay saved in `config.toml` and reactivate when plugged back in.
-- On first launch, only the primary monitor is protected by default.
+- Pick which displays to protect in one place, and every feature automatically scopes itself to those monitors.
+- Tracks displays by Windows hardware device path (`monitorDevicePath`), so unplugging, sleeping, or rearranging monitors never mixes up your selection.
 
 ### Auto-dimming
-- Independent idle timers for each protected monitor, with an option to wake all protected monitors together or require a click/keypress to wake.
-- Separate SDR and HDR dim levels and timeouts.
-- Context-aware timeouts for desktop use, normal games, competitive games, and paused video.
-- Gentle pre-dim option that dims partway a few seconds before the full dim timeout.
-- Configurable fade-in duration with a separate fast wake fade-out cap (120 ms by default).
-- Per-monitor mouse and keyboard activity tracking via Raw Input, so typing keeps the focused monitor awake without moving the mouse.
-- Media playback detection using Windows GSMTC and a WASAPI audio fallback. Audio-only players (Spotify, foobar2000, etc.) are ignored. Browser audio without a GSMTC session requires 3 seconds of continuous audio before counting as video playback, so short notification sounds do not reset the idle timer or wake a dimmed screen.
-- Optional toggle to ignore system `ES_DISPLAY_REQUIRED` wake locks (useful if you run PowerToys Awake or similar tools).
+- **Idle timers:** Independent, per-monitor timers with separate SDR and HDR dim levels and four contexts (desktop, normal games, competitive games, paused video).
+- **Per-monitor wake:** Undim only the screen you're working on, or all together? Your choice.
+- **Media playback detection:** The app won't interrupt your Youtube binge-watching. Media is detected via Windows GSMTC and a WASAPI fallback that ignores audio-only players and short browser notification chimes.
+- **Long-idle display off:** Choose between DDC/CI standby, Windows display sleep, or full-screen blackout.
 
-### Browser toolbar and sidebar dimming
-- Dims static tab bars, address bars, bookmark bars, and vertical sidebars on Chromium and Gecko browsers (Chrome, Edge, Brave, Firefox, Vivaldi, Zen, Opera, Arc, LibreWolf, Floorp, and others, plus custom executables).
-- Measures the page viewport automatically via child HWND or UI Automation, with a DPI-scaled fallback height, bottom-edge feathering, and per-browser pixel overrides.
-- Optional filters to dim only when a browser window is maximized or while video is playing on that monitor.
+### Browser toolbar & sidebar dimming
+- Automatically dims static tab bars, address bars, bookmark bars, and vertical sidebars on Chromium and Gecko browsers, with optional per-browser overrides.
 - Wakes immediately on cursor hover, open menus/popups, address bar focus, or fullscreen mode.
 
-### Taskbar protection
-- Supports a click-through black overlay (`darken`) or direct taskbar alpha (`transparent`) on protected monitors.
-- Undims on hover, when Start, Search, Quick Settings, or tray flyouts open, and hides automatically under fullscreen windows.
-- Includes a toggle for Windows taskbar auto-hide (Windows applies auto-hide system-wide).
+### Taskbar & desktop protection
+- Supports a click-through black overlay (`darken`) or direct taskbar alpha (`transparent`) on protected monitors, with hover undim, flyout/fullscreen awareness, and optional Windows auto-hide.
+- Automatically hides desktop icons and blanks the cursor on protected monitors after an idle delay.
 
 ### Custom zones
-- Dim specific UI regions inside any application, such as chat sidebars, tool panels, or game minimaps.
-- Supports rectangle and circle/ellipse shapes, normalized window coordinates, fixed-pixel edge pinning (for sidebars), per-edge expansion, inverted mode (dim everything outside the zone), and undim-on-hover.
-- Includes an on-screen overlay editor to pick a window and draw or resize zones directly.
-- Zones automatically fade out if you drag the app window onto an unprotected monitor.
+- Dim specific static UI regions (chat sidebars, tool panels, game HUDs) using rectangles, circles, edge-pinned panels, or inverted cutouts with hover undim.
+- Includes an interactive on-screen overlay editor to pick a window and draw or resize zones directly.
 
-### Per-app presets and HDR control
-- Priority-ordered presets matched by running or foreground executable, with manual pinning from the settings UI or system tray.
-- A preset can override never-dim, taskbar auto-hide, idle timeout, dim percentage, desktop icon delay, and HDR state (`on`, `off`, or `unchanged`).
-- On Windows 11 24H2+, HDR detection uses `DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2` so Windows Automatic Color Management (WCG/ACM) is not mistaken for HDR.
-- Preset HDR changes apply only to HDR-capable protected monitors and revert to the previous state when the preset deactivates or the app exits.
+### Per-app presets & HDR control
+- Priority-ordered presets matched by running or foreground app (plus manual pinning from the UI or tray) that can override dim rules, taskbar auto-hide, and HDR state.
+- Distinguishes true HDR from Windows Automatic Color Management (WCG/ACM) on Windows 11 24H2+ and automatically reverts preset HDR changes when deactivated or on exit.
 
-### OLED care
-- **Desktop icons:** Fades `SysListView32` icons after an idle delay, pausing while renaming an icon or while a desktop context menu is open. (Windows shares one desktop icon list across monitors.)
-- **Cursor hiding:** Blanks the cursor after an idle delay only when it rests on a protected monitor and no competitive game is active. Restores immediately on movement or click.
-- **Long-idle display off:** Uses standard Windows display sleep (`SC_MONITORPOWER`) when all connected monitors are protected. When only a subset of monitors is protected, sends DDC/CI VCP `0xD6` off to those monitors and falls back to a 100% black overlay if a display rejects DDC/CI.
-- **Pixel refresh reminder:** Counts active, un-dimmed screen-on time across protected monitors and alerts via Windows toast or a popup when your configured interval is reached.
+### OLED care 
+- **Pixel refresh reminder:** Tracks active un-dimmed screen time across protected monitors and sends a Windows toast notification when your interval is reached.
 
-### Hotkeys, tray, and crash recovery
-- Global hotkeys for opening settings (`Ctrl+Alt+S`), manual dim, manual blackout, pause, peek undim, HDR toggle, browser dim toggle, taskbar dim toggle, and emergency restore (`Ctrl+Alt+C`). Any hotkey can be unbound.
-- System tray icon with status indicators and quick toggles. Hiding the tray icon is only allowed while an `Open Settings` hotkey is bound.
-- Whenever a feature modifies global Windows state (blanked cursors, faded desktop icons, transparent taskbar, or preset HDR changes), OLED Veil spawns a small `oled-veil.exe --watchdog <pid>` process. If the main app crashes or is force-killed, the watchdog reads `state.toml` and restores cursors, desktop icons, taskbar opacity, and HDR state.
+### Hotkeys and Crash safety
+- **Hotkeys, tray & watchdog:** Configurable global hotkeys (including emergency restore), system tray quick toggles, and a lightweight `--watchdog` process that restores cursors, icons, taskbar opacity, and HDR state if the main process crashes or is killed.
+
+## Missing anything? 
+Feel free to open an issue to suggest a new feature.
 
 ## Architecture notes
 
-- **No VRAM overhead:** Overlays are native Win32 layered windows (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`) with no Direct3D or DXGI device in the daemon. They do not interfere with VRR/G-SYNC, GPU power states, or anti-cheat hooks.
+- **No VRAM overhead:** Overlays are native Win32 layered windows (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`) with no Direct3D or DXGI device in the daemon. They do not interfere with VRR/G-SYNC, GPU power states, or game anti-cheat hooks.
 - **On-demand UI:** The Tauri v2 WebView2 window is only created when you open Settings and is destroyed when closed, leaving only the Rust daemon (~5 to 15 MB RAM, near 0% CPU at steady state).
 - **Event-driven:** Relies on Win32 hooks and system notifications (`SetWinEventHook`, Raw Input, `WM_DISPLAYCHANGE`, `WTSRegisterSessionNotification`, `RegisterPowerSettingNotification`, GSMTC). The 60 Hz fade timer runs only while an overlay is actively fading and stops at steady state.
 - **Portable storage:** All app files stay beside `oled-veil.exe`:
@@ -75,8 +66,7 @@ The app is built around one monitor list: you pick which displays to protect in 
 
 1. Place `oled-veil.exe` in any folder where it has write permissions.
 2. Run `oled-veil.exe`. On manual launch, it opens the Settings window and creates `config.toml` and `state.toml` in the same folder (use `--minimized` or `--autostart` to start directly in the system tray, as *Start with Windows* does).
-3. Close the Settings window to leave the daemon running in the system tray. Click the tray icon or press `Ctrl+Alt+S` to reopen Settings at any time. All changes apply live.
-4. Press `Ctrl+Alt+C` at any time if you need to force-restore the cursor, desktop icons, and taskbar opacity.
+3. Close the Settings window to leave the daemon running in the system tray. Click the tray icon or press `Ctrl+Alt+S` (default) to reopen Settings at any time. All changes apply live.
 
 ## Building from source
 
