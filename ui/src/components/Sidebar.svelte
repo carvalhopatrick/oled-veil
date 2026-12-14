@@ -19,14 +19,14 @@
   let { active, snapshot, onselect }: Props = $props();
 
   const items: { id: NavSection; label: string; badge?: string }[] = [
-    { id: 'monitors', label: 'Monitors & Status' },
+    { id: 'monitors', label: 'Monitors / Status' },
     { id: 'auto_dim', label: 'Auto-Dim' },
     { id: 'browser', label: 'Browser' },
-    { id: 'taskbar_desktop', label: 'Taskbar & Desktop' },
+    { id: 'taskbar_desktop', label: 'Taskbar / Desktop' },
     { id: 'zones', label: 'Custom Zones' },
     { id: 'oled_care', label: 'OLED Care' },
-    { id: 'presets_rules', label: 'Presets & Rules' },
-    { id: 'hotkeys_system', label: 'Hotkeys & System' },
+    { id: 'presets_rules', label: 'Presets / Rules' },
+    { id: 'hotkeys_system', label: 'Hotkeys / System' },
   ];
 
   let statusPill = $derived.by(() => {
