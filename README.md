@@ -38,7 +38,7 @@
 - Priority-ordered presets matched by running or foreground app (plus manual pinning from the UI or tray) that can override dim rules, taskbar auto-hide, and HDR state.
 - Distinguishes true HDR from Windows Automatic Color Management (WCG/ACM) on Windows 11 24H2+ and automatically reverts preset HDR changes when deactivated or on exit.
 
-### OLED care 
+### Panel Care 
 - **Pixel refresh reminder:** Tracks active un-dimmed screen time across protected monitors and sends a polite Windows toast when your panel has earned a spa.
 
 ### Hotkeys and Crash safety

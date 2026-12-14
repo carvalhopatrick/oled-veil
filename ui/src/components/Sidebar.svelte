@@ -24,7 +24,7 @@
     { id: 'browser', label: 'Browser' },
     { id: 'taskbar_desktop', label: 'Taskbar / Desktop' },
     { id: 'zones', label: 'Custom Zones' },
-    { id: 'oled_care', label: 'OLED Care' },
+    { id: 'oled_care', label: 'Panel Care' },
     { id: 'presets_rules', label: 'Presets / Rules' },
     { id: 'hotkeys_system', label: 'Hotkeys / System' },
   ];
