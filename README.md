@@ -62,6 +62,12 @@ Feel free to open an issue to suggest a new feature.
 - Windows 10/11, x86_64
 - Microsoft Edge WebView2 Runtime (pre-installed on Windows 11 and most Windows 10 installations; only used while the Settings window is open)
 
+## Installation
+
+- Grab the latest release [here](https://github.com/carvalhopatrick/oled-veil/releases).
+- Unzip it to a cool, dry place, away from direct sunlight.
+- Run and set it up. If you wish, enable "Start with Windows". Keep in mind that the config is stored at the same directory as the executable.
+
 ## Usage
 
 1. Place `oled-veil.exe` in any folder where it has write permissions.
