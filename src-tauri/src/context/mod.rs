@@ -120,7 +120,16 @@ pub fn is_browser_window_class(class_name: &str) -> bool {
 }
 
 pub fn enumerate_visible_windows(monitors: &[MonitorInfo]) -> Vec<WindowInfo> {
+    let mut temp_cache = HashMap::new();
+    enumerate_visible_windows_cached(monitors, &mut temp_cache)
+}
+
+pub fn enumerate_visible_windows_cached(
+    monitors: &[MonitorInfo],
+    pid_exe_cache: &mut HashMap<u32, String>,
+) -> Vec<WindowInfo> {
     let fg = unsafe { GetForegroundWindow().0 as isize };
+    let own_pid = std::process::id();
     let mut raw_hwnds: Vec<HWND> = Vec::new();
     unsafe {
         let _ = EnumWindows(
@@ -129,7 +138,7 @@ pub fn enumerate_visible_windows(monitors: &[MonitorInfo]) -> Vec<WindowInfo> {
         );
     }
 
-    let mut pid_exe_cache: HashMap<u32, String> = HashMap::new();
+    let mut seen_pids: HashSet<u32> = HashSet::new();
     let mut out = Vec::with_capacity(raw_hwnds.len());
 
     for hwnd in raw_hwnds {
@@ -141,6 +150,12 @@ pub fn enumerate_visible_windows(monitors: &[MonitorInfo]) -> Vec<WindowInfo> {
             if (ex & WS_EX_TOOLWINDOW.0) != 0 {
                 continue;
             }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == 0 || pid == own_pid {
+                continue;
+            }
+
             let mut cloaked: u32 = 0;
             if DwmGetWindowAttribute(
                 hwnd,
@@ -172,15 +187,7 @@ pub fn enumerate_visible_windows(monitors: &[MonitorInfo]) -> Vec<WindowInfo> {
                 continue;
             }
 
-            let mut class_buf = [0u16; 128];
-            let clen = GetClassNameW(hwnd, &mut class_buf);
-            let class_name = String::from_utf16_lossy(&class_buf[..clen.max(0) as usize]);
-
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            if pid == 0 || pid == std::process::id() {
-                continue;
-            }
+            seen_pids.insert(pid);
             let exe = pid_exe_cache
                 .entry(pid)
                 .or_insert_with(|| query_exe_name(pid))
@@ -188,6 +195,10 @@ pub fn enumerate_visible_windows(monitors: &[MonitorInfo]) -> Vec<WindowInfo> {
             if exe.is_empty() {
                 continue;
             }
+
+            let mut class_buf = [0u16; 128];
+            let clen = GetClassNameW(hwnd, &mut class_buf);
+            let class_name = String::from_utf16_lossy(&class_buf[..clen.max(0) as usize]);
 
             let title_len = GetWindowTextLengthW(hwnd);
             let title = if title_len > 0 {
@@ -214,6 +225,7 @@ pub fn enumerate_visible_windows(monitors: &[MonitorInfo]) -> Vec<WindowInfo> {
         }
     }
 
+    pid_exe_cache.retain(|pid, _| seen_pids.contains(pid));
     out
 }
 

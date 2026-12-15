@@ -39,7 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
     SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW, SetWindowLongW, SetWindowPos,
     ShowWindow, TranslateMessage, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW,
-    EVENT_OBJECT_DESTROY, EVENT_OBJECT_FOCUS, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW,
+    EVENT_OBJECT_DESTROY, EVENT_OBJECT_FOCUS, EVENT_OBJECT_SHOW,
     EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MOVESIZEEND, GWL_EXSTYLE, GWLP_USERDATA, GW_HWNDPREV,
     HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, LWA_ALPHA, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND,
     PBT_POWERSETTINGCHANGE, REGISTER_NOTIFICATION_FLAGS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
@@ -376,7 +376,6 @@ unsafe fn install_win_event_hooks() -> Vec<HWINEVENTHOOK> {
     let events = [
         (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
         (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
-        (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
         (EVENT_OBJECT_DESTROY, EVENT_OBJECT_DESTROY),
         (EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS),
         (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
@@ -404,7 +403,6 @@ unsafe extern "system" fn win_event_proc(
         if let Some(ref tx) = *cell.borrow() {
             let ev = match event {
                 EVENT_SYSTEM_FOREGROUND => Some(Win32Event::ForegroundChanged(raw)),
-                EVENT_OBJECT_LOCATIONCHANGE => Some(Win32Event::WindowLocationChanged(raw)),
                 EVENT_OBJECT_DESTROY => Some(Win32Event::WindowDestroyed(raw)),
                 EVENT_SYSTEM_MOVESIZEEND => Some(Win32Event::WindowMoveSizeEnd(raw)),
                 EVENT_OBJECT_FOCUS => Some(Win32Event::FocusChanged(raw)),
@@ -712,10 +710,11 @@ unsafe fn apply_overlay_spec(state: &mut ThreadState, spec: OverlaySpec) {
     if visual_changed || rect_changed {
         rebuild_slot_dib_if_needed(slot);
     }
-    if slot.target_alpha != spec.target_alpha {
+    let target_changed = slot.target_alpha != spec.target_alpha;
+    if target_changed {
         set_slot_target(slot, spec.target_alpha, spec.fade_ms);
     }
-    if rect_changed || visual_changed || z_changed || spec.fade_ms == 0 {
+    if rect_changed || visual_changed || z_changed || (target_changed && spec.fade_ms == 0) {
         render_slot(slot, &state.owned_hwnds);
     } else if needs_restack {
         restack_slot(slot, &state.owned_hwnds);

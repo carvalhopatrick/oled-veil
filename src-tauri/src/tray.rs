@@ -17,6 +17,7 @@ pub struct TrayController {
     tray: Option<TrayIcon<Wry>>,
     last_badge: Option<TrayBadgeState>,
     last_visible: bool,
+    last_tooltip: String,
     last_menu_key: String,
 }
 
@@ -30,13 +31,14 @@ impl TrayController {
         let badge = compute_badge(snap);
         let menu = build_tray_menu(app, cfg, snap)?;
         let icon = build_status_icon(badge);
+        let tooltip = build_tooltip(snap);
 
         let app_clone = app.clone();
         let tx_click = engine_tx.clone();
 
         let tray = TrayIconBuilder::with_id("main-tray")
             .icon(icon)
-            .tooltip(build_tooltip(snap))
+            .tooltip(tooltip.clone())
             .menu(&menu)
             .show_menu_on_left_click(false)
             .on_tray_icon_event(move |_tray, event| {
@@ -101,6 +103,7 @@ impl TrayController {
             tray: Some(tray),
             last_badge: Some(badge),
             last_visible: visible,
+            last_tooltip: tooltip,
             last_menu_key: menu_key(cfg, snap),
         })
     }
@@ -122,7 +125,11 @@ impl TrayController {
             self.last_badge = Some(badge);
         }
 
-        let _ = tray.set_tooltip(Some(build_tooltip(snap)));
+        let tooltip = build_tooltip(snap);
+        if self.last_tooltip != tooltip {
+            let _ = tray.set_tooltip(Some(tooltip.clone()));
+            self.last_tooltip = tooltip;
+        }
 
         let key = menu_key(cfg, snap);
         if self.last_menu_key != key {

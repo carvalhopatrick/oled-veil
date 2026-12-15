@@ -5,10 +5,10 @@ use crate::context::input::{
     current_cursor_pos, currently_pressed_keyboard_vkeys, is_vkey_currently_down, ActivityTracker,
     InputEvent,
 };
-use crate::context::media::{query_media_snapshot, MediaSnapshot};
+use crate::context::media::{MediaPoller, MediaSnapshot};
 use crate::context::power::PowerRequestChecker;
 use crate::context::{
-    enumerate_visible_windows, is_browser_exe, is_known_media_player, ContextClassifier,
+    enumerate_visible_windows_cached, is_browser_exe, is_known_media_player, ContextClassifier,
     MonitorContext,
 };
 use crate::features::auto_dim::{AutoDimEngine, DimPhase};
@@ -206,8 +206,9 @@ fn run_engine_loop(
     let mut last_tick_ms = now_ms;
     let mut last_media_poll_ms = 0u64;
     let mut media_snapshot = MediaSnapshot::default();
-    let media_worker_busy = Arc::new(AtomicBool::new(false));
-    let (media_tx, media_rx) = crossbeam_channel::bounded::<MediaSnapshot>(2);
+    let media_poller = MediaPoller::spawn();
+    let mut pid_exe_cache: HashMap<u32, String> = HashMap::new();
+    let mut last_had_overlays = false;
 
     let mut config_dirty_since: Option<Instant> = None;
     let mut last_ui_emit = Instant::now();
@@ -394,7 +395,11 @@ fn run_engine_loop(
                 Win32Event::DesktopListViewShown(h) => {
                     desktop_icons.on_listview_shown(h);
                 }
-                Win32Event::WindowLocationChanged(_) | Win32Event::WindowMoveSizeEnd(_) => {}
+                Win32Event::WindowMoveSizeEnd(h) => {
+                    browser_dim.invalidate_window(h);
+                    immediate_eval = true;
+                }
+                Win32Event::WindowLocationChanged(_) => {}
                 Win32Event::HotkeyTriggered(id) => {
                     if let Some(action) = HotkeyAction::from_id(id) {
                         handle_hotkey_action(
@@ -537,7 +542,7 @@ fn run_engine_loop(
                     let cfg = shared.config.read();
                     let prot: HashSet<&str> =
                         cfg.monitors.protected_ids.iter().map(|s| s.as_str()).collect();
-                    let windows = enumerate_visible_windows(&monitors);
+                    let windows = enumerate_visible_windows_cached(&monitors, &mut pid_exe_cache);
                     let vbounds = compute_protected_bounds(&monitors, &prot);
                     let targets = windows
                         .into_iter()
@@ -691,37 +696,31 @@ fn run_engine_loop(
         let delta_ms = now_ms.saturating_sub(last_tick_ms);
         last_tick_ms = now_ms;
 
-        // 3. Collect async media snapshot & schedule next ~600 ms poll if candidate windows exist
-        while let Ok(msnap) = media_rx.try_recv() {
-            media_snapshot = msnap;
-        }
+        // 3. Collect async media snapshot & schedule next ~1000 ms poll if candidate windows exist
+        media_poller.drain_latest(&mut media_snapshot);
 
         let cfg_snap = shared.config.read().clone();
         let protected_set: HashSet<String> = cfg_snap.monitors.protected_ids.iter().cloned().collect();
-        let windows = enumerate_visible_windows(&monitors);
+        let windows = enumerate_visible_windows_cached(&monitors, &mut pid_exe_cache);
 
         let has_media_candidate = windows.iter().any(|w| {
             is_browser_exe(&w.exe, &cfg_snap.rules.extra_browser_exes)
                 || is_known_media_player(&w.exe)
         });
-        if now_ms.saturating_sub(last_media_poll_ms) >= 600
-            && !media_worker_busy.load(Ordering::Acquire)
-        {
+        let need_media = !auto_dim.paused
+            && !session_locked
+            && (cfg_snap.auto_dim.enabled || cfg_snap.oled_care.long_idle_off_enabled)
+            && has_media_candidate;
+        if !need_media {
+            if !media_snapshot.gsmtc_by_exe.is_empty() {
+                media_snapshot.gsmtc_by_exe.clear();
+            }
+            if !media_snapshot.active_audio_pids.is_empty() {
+                media_snapshot.active_audio_pids.clear();
+            }
+        } else if now_ms.saturating_sub(last_media_poll_ms) >= 1000 {
             last_media_poll_ms = now_ms;
-            media_worker_busy.store(true, Ordering::Release);
-            let busy = media_worker_busy.clone();
-            let tx = media_tx.clone();
-            std::thread::spawn(move || {
-                unsafe {
-                    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-                }
-                let snap = query_media_snapshot(has_media_candidate);
-                let _ = tx.try_send(snap);
-                busy.store(false, Ordering::Release);
-                unsafe {
-                    CoUninitialize();
-                }
-            });
+            media_poller.poll_if_idle(true);
         }
 
         let display_req = power_checker.is_display_requested_by_app(cfg_snap.auto_dim.ignore_keep_awake);
@@ -1041,10 +1040,14 @@ fn run_engine_loop(
             now_ms,
         ));
 
-        win32.send(Win32Cmd::ApplyOverlays {
-            specs: all_specs,
-            remove_fade_ms: cfg_snap.auto_dim.wake_fade_ms,
-        });
+        let has_overlays = !all_specs.is_empty();
+        if has_overlays || last_had_overlays {
+            win32.send(Win32Cmd::ApplyOverlays {
+                specs: all_specs,
+                remove_fade_ms: cfg_snap.auto_dim.wake_fade_ms,
+            });
+            last_had_overlays = has_overlays;
+        }
 
         // 5. Pixel refresh accumulator & status
         let (pr_status, pr_pct, pr_elapsed) = {

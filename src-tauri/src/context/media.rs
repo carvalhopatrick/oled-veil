@@ -1,4 +1,8 @@
+use crossbeam_channel::{bounded, Receiver, Sender};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use windows::core::Interface;
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager,
@@ -9,7 +13,9 @@ use windows::Win32::Media::Audio::{
     eMultimedia, eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
     MMDeviceEnumerator,
 };
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+};
 
 const AUDIO_ONLY_EXES: &[&str] = &[
     "spotify.exe",
@@ -112,48 +118,168 @@ pub struct MediaSnapshot {
     pub active_audio_pids: HashSet<u32>,
 }
 
+struct MediaPollReq {
+    poll_wasapi: bool,
+}
+
+/// Persistent MTA worker that caches the WinRT GSMTC `SessionManager` and WASAPI
+/// `IMMDeviceEnumerator` across polls instead of spawning a thread and calling
+/// `RequestAsync()` / `CoCreateInstance()` on every poll.
+pub struct MediaPoller {
+    req_tx: Sender<MediaPollReq>,
+    resp_rx: Receiver<MediaSnapshot>,
+    in_flight: Arc<AtomicBool>,
+}
+
+impl MediaPoller {
+    pub fn spawn() -> Self {
+        let (req_tx, req_rx) = bounded::<MediaPollReq>(1);
+        let (resp_tx, resp_rx) = bounded::<MediaSnapshot>(2);
+        let in_flight = Arc::new(AtomicBool::new(false));
+        let worker_busy = in_flight.clone();
+
+        let _ = std::thread::Builder::new()
+            .name("oled-veil-media".to_string())
+            .spawn(move || {
+                unsafe {
+                    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                }
+                {
+                    let mut gsmtc_mgr: Option<GlobalSystemMediaTransportControlsSessionManager> =
+                        None;
+                    let mut gsmtc_backoff_until: Option<Instant> = None;
+                    let mut wasapi_enum: Option<IMMDeviceEnumerator> = None;
+
+                    while let Ok(req) = req_rx.recv() {
+                        let mut snap = MediaSnapshot::default();
+
+                        // 1. WinRT GSMTC (reuse cached SessionManager; re-acquire only on failure after backoff)
+                        if gsmtc_mgr.is_none()
+                            && gsmtc_backoff_until.map_or(true, |until| Instant::now() >= until)
+                        {
+                            match GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+                                .and_then(|op| op.get())
+                            {
+                                Ok(mgr) => {
+                                    gsmtc_mgr = Some(mgr);
+                                    gsmtc_backoff_until = None;
+                                }
+                                Err(_) => {
+                                    gsmtc_backoff_until =
+                                        Some(Instant::now() + Duration::from_secs(5));
+                                }
+                            }
+                        }
+
+                        if let Some(ref mgr) = gsmtc_mgr {
+                            if let Some(gsmtc_map) = query_gsmtc_sessions(mgr) {
+                                snap.gsmtc_by_exe = gsmtc_map;
+                            } else {
+                                // SessionManager disconnected (e.g., NPSMSvc restart); re-acquire after brief backoff
+                                gsmtc_mgr = None;
+                                gsmtc_backoff_until =
+                                    Some(Instant::now() + Duration::from_secs(2));
+                            }
+                        }
+
+                        // 2. WASAPI Audio Meter fallback (reuse cached IMMDeviceEnumerator)
+                        if req.poll_wasapi {
+                            if wasapi_enum.is_none() {
+                                wasapi_enum = unsafe {
+                                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()
+                                };
+                            }
+                            if let Some(ref enumerator) = wasapi_enum {
+                                snap.active_audio_pids = query_wasapi_active_pids_with(enumerator);
+                            }
+                        }
+
+                        let _ = resp_tx.try_send(snap);
+                        worker_busy.store(false, Ordering::Release);
+                    }
+                }
+                unsafe {
+                    CoUninitialize();
+                }
+            });
+
+        Self {
+            req_tx,
+            resp_rx,
+            in_flight,
+        }
+    }
+
+    pub fn poll_if_idle(&self, poll_wasapi: bool) {
+        if self
+            .in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            if self.req_tx.try_send(MediaPollReq { poll_wasapi }).is_err() {
+                self.in_flight.store(false, Ordering::Release);
+            }
+        }
+    }
+
+    pub fn drain_latest(&self, out: &mut MediaSnapshot) {
+        while let Ok(snap) = self.resp_rx.try_recv() {
+            *out = snap;
+        }
+    }
+}
+
+fn query_gsmtc_sessions(
+    mgr: &GlobalSystemMediaTransportControlsSessionManager,
+) -> Option<HashMap<String, MediaSessionState>> {
+    let sessions = mgr.GetSessions().ok()?;
+    let mut map: HashMap<String, MediaSessionState> = HashMap::new();
+    for session in sessions {
+        let Ok(aumid) = session.SourceAppUserModelId() else {
+            continue;
+        };
+        let exe = extract_exe_from_aumid(&aumid.to_string());
+        if exe.is_empty() || is_audio_only_player(&exe) {
+            continue;
+        }
+        let Ok(pb) = session.GetPlaybackInfo() else {
+            continue;
+        };
+        let Ok(status) = pb.PlaybackStatus() else {
+            continue;
+        };
+        let state = match status {
+            GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing => {
+                Some(MediaSessionState::Playing)
+            }
+            GlobalSystemMediaTransportControlsSessionPlaybackStatus::Paused => {
+                Some(MediaSessionState::Paused)
+            }
+            _ => None,
+        };
+        if let Some(st) = state {
+            map.entry(exe)
+                .and_modify(|prev| {
+                    if st == MediaSessionState::Playing {
+                        *prev = MediaSessionState::Playing;
+                    }
+                })
+                .or_insert(st);
+        }
+    }
+    Some(map)
+}
+
 /// Queries WinRT GSMTC and WASAPI audio peak meters (call on MTA COM thread/worker).
+#[allow(dead_code)]
 pub fn query_media_snapshot(poll_wasapi: bool) -> MediaSnapshot {
     let mut snap = MediaSnapshot::default();
 
     // 1. WinRT GSMTC
     if let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() {
         if let Ok(mgr) = op.get() {
-            if let Ok(sessions) = mgr.GetSessions() {
-                for session in sessions {
-                    let Ok(aumid) = session.SourceAppUserModelId() else {
-                        continue;
-                    };
-                    let exe = extract_exe_from_aumid(&aumid.to_string());
-                    if exe.is_empty() || is_audio_only_player(&exe) {
-                        continue;
-                    }
-                    let Ok(pb) = session.GetPlaybackInfo() else {
-                        continue;
-                    };
-                    let Ok(status) = pb.PlaybackStatus() else {
-                        continue;
-                    };
-                    let state = match status {
-                        GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing => {
-                            Some(MediaSessionState::Playing)
-                        }
-                        GlobalSystemMediaTransportControlsSessionPlaybackStatus::Paused => {
-                            Some(MediaSessionState::Paused)
-                        }
-                        _ => None,
-                    };
-                    if let Some(st) = state {
-                        snap.gsmtc_by_exe
-                            .entry(exe)
-                            .and_modify(|prev| {
-                                if st == MediaSessionState::Playing {
-                                    *prev = MediaSessionState::Playing;
-                                }
-                            })
-                            .or_insert(st);
-                    }
-                }
+            if let Some(map) = query_gsmtc_sessions(&mgr) {
+                snap.gsmtc_by_exe = map;
             }
         }
     }
@@ -199,19 +325,48 @@ fn extract_exe_from_aumid(aumid: &str) -> String {
         "mpc-hc64.exe".to_string()
     } else if lower.contains("potplayer") {
         "potplayermini64.exe".to_string()
+    } else if lower.contains("spotify") {
+        "spotify.exe".to_string()
+    } else if lower.contains("applemusic") {
+        "applemusic.exe".to_string()
+    } else if lower.contains("amazonmusic") {
+        "amazonmusic.exe".to_string()
+    } else if lower.contains("tidal") {
+        "tidal.exe".to_string()
+    } else if lower.contains("itunes") {
+        "itunes.exe".to_string()
+    } else if lower.contains("foobar2000") {
+        "foobar2000.exe".to_string()
+    } else if lower.contains("musicbee") {
+        "musicbee.exe".to_string()
+    } else if lower.contains("aimp") {
+        "aimp.exe".to_string()
+    } else if lower.contains("winamp") {
+        "winamp.exe".to_string()
+    } else if lower.contains("qobuz") {
+        "qobuz.exe".to_string()
+    } else if lower.contains("mediamonkey") {
+        "mediamonkey.exe".to_string()
+    } else if lower.contains("clementine") {
+        "clementine.exe".to_string()
     } else {
         lower
     }
 }
 
+#[allow(dead_code)]
 fn query_wasapi_active_pids() -> HashSet<u32> {
+    let res: windows::core::Result<IMMDeviceEnumerator> =
+        unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) };
+    let Ok(enumerator) = res else {
+        return HashSet::new();
+    };
+    query_wasapi_active_pids_with(&enumerator)
+}
+
+fn query_wasapi_active_pids_with(enumerator: &IMMDeviceEnumerator) -> HashSet<u32> {
     let mut pids = HashSet::new();
     unsafe {
-        let Ok(enumerator): windows::core::Result<IMMDeviceEnumerator> =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
-        else {
-            return pids;
-        };
         let Ok(device) = enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) else {
             return pids;
         };
@@ -276,5 +431,12 @@ mod tests {
         assert!(tracker.update(100, false, 14_000));
         // Silence > 2000ms resets (15_500 - 13_000 = 2500 > 2000)
         assert!(!tracker.update(100, false, 15_500));
+    }
+
+    #[test]
+    fn store_spotify_aumid_is_recognized_as_audio_only() {
+        let exe = extract_exe_from_aumid("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify");
+        assert_eq!(exe, "spotify.exe");
+        assert!(is_audio_only_player(&exe));
     }
 }

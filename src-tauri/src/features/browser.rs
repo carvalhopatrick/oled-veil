@@ -5,6 +5,7 @@ use crate::context::{
 use crate::monitors::{MonitorInfo, RectI};
 use crate::overlay::bitmap::{DibShape, FeatherEdge};
 use crate::overlay::{OverlayKey, OverlaySpec, OverlayVisual, OverlayZOrder};
+use crossbeam_channel::{bounded, Sender};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
@@ -31,10 +32,71 @@ pub struct BrowserChromeMetrics {
     pub measured_at_ms: u64,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct CachedBrowserMeasure {
+    metrics: Option<BrowserChromeMetrics>,
+    win_rect: RectI,
+    attempted_at_ms: u64,
+}
+
+struct UiaMeasureReq {
+    hwnd_raw: isize,
+    win_rect: RectI,
+    now_ms: u64,
+}
+
+#[derive(Debug)]
+struct UiaWorkerHandle {
+    req_tx: Sender<UiaMeasureReq>,
+}
+
+impl UiaWorkerHandle {
+    fn spawn(
+        cache: Arc<Mutex<HashMap<isize, CachedBrowserMeasure>>>,
+        inflight: Arc<Mutex<HashSet<isize>>>,
+    ) -> Self {
+        let (req_tx, req_rx) = bounded::<UiaMeasureReq>(8);
+        let _ = std::thread::Builder::new()
+            .name("oled-veil-uia".to_string())
+            .spawn(move || {
+                unsafe {
+                    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                }
+                {
+                    let mut uia: Option<IUIAutomation> = None;
+                    while let Ok(req) = req_rx.recv() {
+                        if uia.is_none() {
+                            uia = unsafe {
+                                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()
+                            };
+                        }
+                        let measured = uia.as_ref().and_then(|u| {
+                            measure_browser_viewport_uia(u, req.hwnd_raw, req.win_rect, req.now_ms)
+                        });
+                        cache.lock().insert(
+                            req.hwnd_raw,
+                            CachedBrowserMeasure {
+                                metrics: measured,
+                                win_rect: req.win_rect,
+                                attempted_at_ms: req.now_ms,
+                            },
+                        );
+                        inflight.lock().remove(&req.hwnd_raw);
+                    }
+                }
+                unsafe {
+                    CoUninitialize();
+                }
+            });
+        Self { req_tx }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct BrowserDimmer {
-    metrics_cache: Arc<Mutex<HashMap<isize, BrowserChromeMetrics>>>,
+    metrics_cache: Arc<Mutex<HashMap<isize, CachedBrowserMeasure>>>,
     measuring_in_flight: Arc<Mutex<HashSet<isize>>>,
+    uia_worker: Option<UiaWorkerHandle>,
     /// Window hwnd -> timestamp (ms) when browser window was last active/woken
     last_woken_ms: HashMap<isize, u64>,
     /// Window hwnd -> timestamp (ms) when cursor last hovered over its dimmed strip
@@ -78,7 +140,7 @@ impl BrowserDimmer {
         }
 
         let fg_hwnd = unsafe { GetForegroundWindow().0 as isize };
-        let popup_owners = find_open_browser_popup_owners();
+        let mut popup_owners: Option<HashSet<isize>> = None;
         let mut specs = Vec::new();
         let mut active_hwnds = HashSet::new();
 
@@ -156,10 +218,15 @@ impl BrowserDimmer {
                 .get(&w.hwnd)
                 .is_some_and(|&t| now_ms.saturating_sub(t) <= Self::HOVER_LEAVE_HYSTERESIS_MS);
 
-            let has_popup = popup_owners.contains(&w.hwnd);
             let addr_wake = address_bar_recent && w.hwnd == fg_hwnd;
 
-            if !preview && (hover_active || has_popup || addr_wake) {
+            if !preview
+                && (hover_active
+                    || addr_wake
+                    || popup_owners
+                        .get_or_insert_with(find_open_browser_popup_owners)
+                        .contains(&w.hwnd))
+            {
                 self.last_woken_ms.insert(w.hwnd, now_ms);
                 continue;
             }
@@ -277,8 +344,10 @@ impl BrowserDimmer {
         specs
     }
 
+    const REMEASURE_INTERVAL_MS: u64 = 4000;
+
     fn resolve_geometry(
-        &self,
+        &mut self,
         w: &WindowInfo,
         cfg: &AppConfig,
         ovr: Option<&crate::config::BrowserOverride>,
@@ -303,13 +372,36 @@ impl BrowserDimmer {
         let mut measured = None;
         if need_auto {
             let cached = self.metrics_cache.lock().get(&w.hwnd).copied();
-            let stale = cached
-                .map(|m| now_ms.saturating_sub(m.measured_at_ms) > 1500)
-                .unwrap_or(true);
+            let stale = match cached {
+                Some(c) => {
+                    c.win_rect != w.rect
+                        || now_ms.saturating_sub(c.attempted_at_ms) > Self::REMEASURE_INTERVAL_MS
+                }
+                None => true,
+            };
             if stale {
-                self.spawn_measure_if_idle(w.hwnd, w.class_name.clone(), w.rect, now_ms);
+                if w.class_name.starts_with("Chrome_") {
+                    if let Some(m) = measure_chromium_render_child(w.hwnd, w.rect, now_ms) {
+                        self.metrics_cache.lock().insert(
+                            w.hwnd,
+                            CachedBrowserMeasure {
+                                metrics: Some(m),
+                                win_rect: w.rect,
+                                attempted_at_ms: now_ms,
+                            },
+                        );
+                        measured = Some(m);
+                    } else {
+                        measured = cached.and_then(|c| c.metrics);
+                        self.dispatch_uia_measure(w.hwnd, w.rect, now_ms);
+                    }
+                } else {
+                    measured = cached.and_then(|c| c.metrics);
+                    self.dispatch_uia_measure(w.hwnd, w.rect, now_ms);
+                }
+            } else {
+                measured = cached.and_then(|c| c.metrics);
             }
-            measured = cached;
         }
 
         let top_h = if explicit_h == 0 {
@@ -355,77 +447,76 @@ impl BrowserDimmer {
         (top_h, left_w, right_w, feather_px)
     }
 
-    fn spawn_measure_if_idle(
-        &self,
-        hwnd_raw: isize,
-        class_name: String,
-        win_rect: RectI,
-        now_ms: u64,
-    ) {
+    fn dispatch_uia_measure(&mut self, hwnd_raw: isize, win_rect: RectI, now_ms: u64) {
         {
             let mut inflight = self.measuring_in_flight.lock();
             if !inflight.insert(hwnd_raw) {
                 return;
             }
         }
-        let cache = self.metrics_cache.clone();
-        let inflight = self.measuring_in_flight.clone();
-        std::thread::spawn(move || {
-            unsafe {
-                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            }
-            let measured = measure_browser_viewport(hwnd_raw, &class_name, win_rect, now_ms);
-            if let Some(m) = measured {
-                cache.lock().insert(hwnd_raw, m);
-            }
-            inflight.lock().remove(&hwnd_raw);
-            unsafe {
-                CoUninitialize();
-            }
+        let worker = self.uia_worker.get_or_insert_with(|| {
+            UiaWorkerHandle::spawn(self.metrics_cache.clone(), self.measuring_in_flight.clone())
         });
+        if worker
+            .req_tx
+            .try_send(UiaMeasureReq {
+                hwnd_raw,
+                win_rect,
+                now_ms,
+            })
+            .is_err()
+        {
+            self.measuring_in_flight.lock().remove(&hwnd_raw);
+        }
     }
 }
 
-fn measure_browser_viewport(
+fn slice_eq_ascii(slice: &[u16], ascii: &str) -> bool {
+    slice.len() == ascii.len()
+        && slice
+            .iter()
+            .zip(ascii.bytes())
+            .all(|(&u, b)| u == b as u16)
+}
+
+fn measure_chromium_render_child(
     hwnd_raw: isize,
-    class_name: &str,
     win_rect: RectI,
     now_ms: u64,
 ) -> Option<BrowserChromeMetrics> {
     let hwnd = HWND(hwnd_raw as *mut c_void);
-
-    // Fast path for Chromium: look for Chrome_RenderWidgetHostHWND child
-    if class_name.starts_with("Chrome_") {
-        let mut child_rect = RECT::default();
-        let mut state = (false, &mut child_rect);
-        let found = unsafe {
-            let _ = EnumChildWindows(
-                hwnd,
-                Some(find_chromium_render_child),
-                LPARAM(&mut state as *mut _ as isize),
-            );
-            state.0
-        };
-        if found {
-            let v = RectI::from(child_rect);
-            if v.width() > 50 && v.height() > 50 {
-                return Some(BrowserChromeMetrics {
-                    top_px: (v.top - win_rect.top).clamp(0, 400),
-                    left_px: (v.left - win_rect.left).clamp(0, 600),
-                    right_px: (win_rect.right - v.right).clamp(0, 600),
-                    measured_at_ms: now_ms,
-                });
-            }
+    let mut child_rect = RECT::default();
+    let mut state = (false, &mut child_rect);
+    let found = unsafe {
+        let _ = EnumChildWindows(
+            hwnd,
+            Some(find_chromium_render_child),
+            LPARAM(&mut state as *mut _ as isize),
+        );
+        state.0
+    };
+    if found {
+        let v = RectI::from(child_rect);
+        if v.width() > 50 && v.height() > 50 {
+            return Some(BrowserChromeMetrics {
+                top_px: (v.top - win_rect.top).clamp(0, 400),
+                left_px: (v.left - win_rect.left).clamp(0, 600),
+                right_px: (win_rect.right - v.right).clamp(0, 600),
+                measured_at_ms: now_ms,
+            });
         }
     }
+    None
+}
 
-    // Fallback / Gecko: UI Automation Document element bounds
+fn measure_browser_viewport_uia(
+    uia: &IUIAutomation,
+    hwnd_raw: isize,
+    win_rect: RectI,
+    now_ms: u64,
+) -> Option<BrowserChromeMetrics> {
+    let hwnd = HWND(hwnd_raw as *mut c_void);
     unsafe {
-        let Ok(uia): windows::core::Result<IUIAutomation> =
-            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
-        else {
-            return None;
-        };
         let Ok(root) = uia.ElementFromHandle(hwnd) else {
             return None;
         };
@@ -455,9 +546,10 @@ fn measure_browser_viewport(
 unsafe extern "system" fn find_chromium_render_child(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let state = &mut *(lparam.0 as *mut (bool, *mut RECT));
     let mut buf = [0u16; 64];
-    let len = GetClassNameW(hwnd, &mut buf);
-    let cls = String::from_utf16_lossy(&buf[..len.max(0) as usize]);
-    if cls == "Chrome_RenderWidgetHostHWND" && IsWindowVisible(hwnd).as_bool() {
+    let len = GetClassNameW(hwnd, &mut buf).max(0) as usize;
+    if slice_eq_ascii(&buf[..len], "Chrome_RenderWidgetHostHWND")
+        && IsWindowVisible(hwnd).as_bool()
+    {
         let mut r = RECT::default();
         if GetWindowRect(hwnd, &mut r).is_ok() {
             *state.1 = r;
@@ -478,11 +570,11 @@ fn find_open_browser_popup_owners() -> HashSet<isize> {
                 continue;
             }
             let mut buf = [0u16; 64];
-            let len = GetClassNameW(hwnd, &mut buf);
-            let cls = String::from_utf16_lossy(&buf[..len.max(0) as usize]);
-            if cls == "#32768"
-                || cls == "Chrome_WidgetWin_2"
-                || cls == "MozillaDropShadowWindowClass"
+            let len = GetClassNameW(hwnd, &mut buf).max(0) as usize;
+            let cls = &buf[..len];
+            if slice_eq_ascii(cls, "#32768")
+                || slice_eq_ascii(cls, "Chrome_WidgetWin_2")
+                || slice_eq_ascii(cls, "MozillaDropShadowWindowClass")
             {
                 if let Ok(owner) = GetWindow(hwnd, GW_OWNER) {
                     if !owner.is_invalid() {
