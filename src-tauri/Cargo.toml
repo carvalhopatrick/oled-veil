@@ -40,6 +40,8 @@ features = [
   "Win32_Graphics_Gdi",
   "Win32_Graphics_Dwm",
   "Win32_Devices_Display",
+  "Win32_Devices_HumanInterfaceDevice",
+  "Win32_UI_Input_XboxController",
   "Win32_System_Power",
   "Win32_System_RemoteDesktop",
   "Win32_System_Console",

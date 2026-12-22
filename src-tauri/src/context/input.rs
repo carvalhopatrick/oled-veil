@@ -1,7 +1,9 @@
+use crate::context::gamepad::HidGamepadTracker;
 use crate::monitors::MonitorInfo;
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::mem::size_of;
+use std::sync::atomic::{AtomicU64, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT};
 use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::SystemInformation::GetTickCount64;
@@ -11,7 +13,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Input::{
     GetRawInputData, GetRegisteredRawInputDevices, RegisterRawInputDevices, HRAWINPUT, RAWINPUT,
-    RAWINPUTDEVICE, RAWINPUTHEADER, RIDEV_INPUTSINK, RID_INPUT, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
+    RAWINPUTDEVICE, RAWINPUTHEADER, RIDEV_INPUTSINK, RID_INPUT, RIM_TYPEHID, RIM_TYPEKEYBOARD,
+    RIM_TYPEMOUSE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, RI_KEY_BREAK, RI_MOUSE_BUTTON_4_DOWN,
@@ -43,6 +46,10 @@ pub enum InputEvent {
     },
     KeyRelease {
         vkey: u16,
+        tick_ms: u64,
+    },
+    GamepadInput {
+        fg_hmonitor: isize,
         tick_ms: u64,
     },
 }
@@ -84,11 +91,29 @@ pub unsafe fn register_raw_input(hwnd: HWND) {
             dwFlags: RIDEV_INPUTSINK,
             hwndTarget: hwnd,
         },
+        RAWINPUTDEVICE {
+            usUsagePage: 0x01, // Generic Desktop
+            usUsage: 0x04,     // Joystick
+            dwFlags: RIDEV_INPUTSINK,
+            hwndTarget: hwnd,
+        },
+        RAWINPUTDEVICE {
+            usUsagePage: 0x01, // Generic Desktop
+            usUsage: 0x05,     // Game Pad
+            dwFlags: RIDEV_INPUTSINK,
+            hwndTarget: hwnd,
+        },
+        RAWINPUTDEVICE {
+            usUsagePage: 0x01, // Generic Desktop
+            usUsage: 0x08,     // Multi-axis Controller
+            dwFlags: RIDEV_INPUTSINK,
+            hwndTarget: hwnd,
+        },
     ];
     let _ = RegisterRawInputDevices(&devices, size_of::<RAWINPUTDEVICE>() as u32);
 }
 
-/// Ensures our `control_hwnd` still owns `RIDEV_INPUTSINK` registration for both mouse & keyboard.
+/// Ensures our `control_hwnd` still owns `RIDEV_INPUTSINK` registration for mouse, keyboard, and gamepads.
 /// Tauri's `tao` event loop calls `RegisterRawInputDevices` on init/window events, which overwrites
 /// per-process registrations; calling this re-claims Raw Input cleanly.
 pub unsafe fn ensure_raw_input_registered(hwnd: HWND) {
@@ -101,6 +126,9 @@ pub unsafe fn ensure_raw_input_registered(hwnd: HWND) {
 
     let mut mouse_ok = false;
     let mut kbd_ok = false;
+    let mut joy_ok = false;
+    let mut pad_ok = false;
+    let mut multi_ok = false;
     if count > 0 {
         let mut devs = vec![RAWINPUTDEVICE::default(); count as usize];
         let got = GetRegisteredRawInputDevices(Some(devs.as_mut_ptr()), &mut count, elem_sz);
@@ -110,30 +138,44 @@ pub unsafe fn ensure_raw_input_registered(hwnd: HWND) {
                     && d.hwndTarget == hwnd
                     && (d.dwFlags & RIDEV_INPUTSINK) == RIDEV_INPUTSINK
                 {
-                    if d.usUsage == 0x02 {
-                        mouse_ok = true;
-                    } else if d.usUsage == 0x06 {
-                        kbd_ok = true;
+                    match d.usUsage {
+                        0x02 => mouse_ok = true,
+                        0x06 => kbd_ok = true,
+                        0x04 => joy_ok = true,
+                        0x05 => pad_ok = true,
+                        0x08 => multi_ok = true,
+                        _ => {}
                     }
                 }
             }
         }
     }
 
-    if !mouse_ok || !kbd_ok {
+    if !mouse_ok || !kbd_ok || !joy_ok || !pad_ok || !multi_ok {
         register_raw_input(hwnd);
     }
 }
 
-pub unsafe fn handle_wm_input(lparam: LPARAM) -> Option<InputEvent> {
+pub unsafe fn handle_wm_input(
+    lparam: LPARAM,
+    hid_gamepad: &mut HidGamepadTracker,
+    last_raw_hid_seen_ms: &AtomicU64,
+) -> Option<InputEvent> {
     let hraw = HRAWINPUT(lparam.0 as *mut c_void);
     let mut size = 0u32;
     let header_sz = size_of::<RAWINPUTHEADER>() as u32;
     if GetRawInputData(hraw, RID_INPUT, None, &mut size, header_sz) != 0 || size == 0 {
         return None;
     }
-    // Allocate u64-aligned buffer for RAWINPUT
-    let mut buf = vec![0u64; (size as usize).div_ceil(size_of::<u64>())];
+    // Use a 256-byte stack buffer for typical packets (zero heap alloc on 250-1000 Hz DualSense hot path).
+    let mut stack_buf = [0u64; 32];
+    let mut heap_buf;
+    let buf: &mut [u64] = if (size as usize) <= size_of::<[u64; 32]>() {
+        &mut stack_buf
+    } else {
+        heap_buf = vec![0u64; (size as usize).div_ceil(size_of::<u64>())];
+        &mut heap_buf
+    };
     if GetRawInputData(
         hraw,
         RID_INPUT,
@@ -147,6 +189,19 @@ pub unsafe fn handle_wm_input(lparam: LPARAM) -> Option<InputEvent> {
 
     let raw = &*(buf.as_ptr() as *const RAWINPUT);
     let tick_ms = GetTickCount64();
+
+    if raw.header.dwType == RIM_TYPEHID.0 {
+        last_raw_hid_seen_ms.store(tick_ms, Ordering::Release);
+        let raw_bytes =
+            std::slice::from_raw_parts(buf.as_ptr() as *const u8, size as usize);
+        if hid_gamepad.process_raw_hid(raw, raw_bytes, tick_ms) {
+            return Some(InputEvent::GamepadInput {
+                fg_hmonitor: active_gamepad_hmonitor(),
+                tick_ms,
+            });
+        }
+        return None;
+    }
 
     if raw.header.dwType == RIM_TYPEMOUSE.0 {
         let mut pt = POINT::default();
@@ -245,6 +300,15 @@ pub fn current_foreground_hmonitor() -> isize {
     }
 }
 
+pub fn active_gamepad_hmonitor() -> isize {
+    let fg = current_foreground_hmonitor();
+    if fg != 0 {
+        fg
+    } else {
+        current_cursor_pos().2
+    }
+}
+
 fn find_monitor_id(monitors: &[MonitorInfo], hmonitor: isize, pt: Option<(i32, i32)>) -> Option<String> {
     monitors
         .iter()
@@ -259,6 +323,7 @@ pub struct ActivityTracker {
     per_monitor_last_active_ms: HashMap<String, u64>,
     global_last_active_ms: u64,
     last_raw_input_seen_ms: u64,
+    last_raw_hid_seen_ms: u64,
     dimmed_cursor_anchor: HashMap<String, (i32, i32)>,
     cursor_peek_until_ms: u64,
     last_address_bar_shortcut_ms: u64,
@@ -272,6 +337,7 @@ impl ActivityTracker {
             per_monitor_last_active_ms: HashMap::new(),
             global_last_active_ms: now_ms,
             last_raw_input_seen_ms: 0,
+            last_raw_hid_seen_ms: 0,
             dimmed_cursor_anchor: HashMap::new(),
             cursor_peek_until_ms: 0,
             last_address_bar_shortcut_ms: 0,
@@ -282,6 +348,10 @@ impl ActivityTracker {
 
     pub fn record_raw_input_seen(&mut self, tick_ms: u64) {
         self.last_raw_input_seen_ms = self.last_raw_input_seen_ms.max(tick_ms);
+    }
+
+    pub fn record_raw_hid_seen(&mut self, tick_ms: u64) {
+        self.last_raw_hid_seen_ms = self.last_raw_hid_seen_ms.max(tick_ms);
     }
 
     pub fn ensure_monitor(&mut self, monitor_id: &str, now_ms: u64) {
@@ -314,13 +384,15 @@ impl ActivityTracker {
         click_only_wake: bool,
     ) -> InputOutcome {
         let mut outcome = InputOutcome::default();
-        let ev_tick_ms = match ev {
+        if let Some(ev_tick_ms) = match ev {
             InputEvent::MouseMove { tick_ms, .. }
             | InputEvent::MouseClick { tick_ms, .. }
             | InputEvent::KeyPress { tick_ms, .. }
-            | InputEvent::KeyRelease { tick_ms, .. } => *tick_ms,
-        };
-        self.record_raw_input_seen(ev_tick_ms);
+            | InputEvent::KeyRelease { tick_ms, .. } => Some(*tick_ms),
+            InputEvent::GamepadInput { .. } => None,
+        } {
+            self.record_raw_input_seen(ev_tick_ms);
+        }
 
         match ev {
             InputEvent::MouseMove {
@@ -396,6 +468,24 @@ impl ActivityTracker {
                 }
             }
             InputEvent::KeyRelease { .. } => {}
+            InputEvent::GamepadInput {
+                fg_hmonitor,
+                tick_ms,
+            } => {
+                self.global_last_active_ms = self.global_last_active_ms.max(*tick_ms);
+                outcome.clicked_or_keyed = true;
+                outcome.is_gamepad = true;
+                if let Some(mon_id) = find_monitor_id(monitors, *fg_hmonitor, None) {
+                    outcome.target_monitor_id = Some(mon_id.clone());
+                    self.wake_monitor(&mon_id, *tick_ms, protected_ids, wake_all_together);
+                } else if wake_all_together {
+                    for pid in protected_ids {
+                        self.per_monitor_last_active_ms
+                            .insert(pid.clone(), *tick_ms);
+                        self.dimmed_cursor_anchor.remove(pid);
+                    }
+                }
+            }
         }
         outcome
     }
@@ -442,8 +532,11 @@ impl ActivityTracker {
         }
         self.last_seen_sys_input_ms = sys_last_ms;
 
-        // If Raw Input already processed this recent input, skip duplicate work
-        if self.last_raw_input_seen_ms.max(self.global_last_active_ms)
+        // If Raw Input (including idle streaming HID gamepads) already processed this recent input, skip duplicate work
+        if self
+            .last_raw_input_seen_ms
+            .max(self.last_raw_hid_seen_ms)
+            .max(self.global_last_active_ms)
             >= sys_last_ms.saturating_sub(250)
         {
             self.last_seen_cursor_xy = (cx, cy);
@@ -520,7 +613,16 @@ impl ActivityTracker {
 
     pub fn global_idle_sec(&self, now_ms: u64) -> u64 {
         let sys_last = get_system_last_input_tick_ms();
-        let best = self.global_last_active_ms.max(sys_last);
+        self.global_idle_sec_with_sys(now_ms, sys_last)
+    }
+
+    pub fn global_idle_sec_with_sys(&self, now_ms: u64, sys_last: u64) -> u64 {
+        let hid_streaming = self.last_raw_hid_seen_ms >= sys_last.saturating_sub(1000);
+        let best = if hid_streaming {
+            self.global_last_active_ms
+        } else {
+            self.global_last_active_ms.max(sys_last)
+        };
         now_ms.saturating_sub(best) / 1000
     }
 
@@ -537,6 +639,7 @@ impl ActivityTracker {
 pub struct InputOutcome {
     pub real_mouse_moved: bool,
     pub clicked_or_keyed: bool,
+    pub is_gamepad: bool,
     pub cursor_temp_reveal: bool,
     pub address_bar_shortcut: bool,
     pub target_monitor_id: Option<String>,
@@ -725,5 +828,69 @@ mod tests {
         assert!(!out_sys.clicked_or_keyed);
         assert!(!out_sys.real_mouse_moved);
         assert_eq!(tracker.idle_sec_for("MON_1", 5000), 4);
+    }
+
+    #[test]
+    fn gamepad_input_resets_idle_and_wakes_click_only_monitor() {
+        let mons = test_monitors();
+        let prot = vec!["MON_1".to_string()];
+        let mut tracker = ActivityTracker::new(1000);
+        tracker.ensure_monitor("MON_1", 1000);
+        tracker.set_monitor_dimmed_anchor("MON_1", true, (500, 500));
+
+        let out_gp = tracker.on_input(
+            &InputEvent::GamepadInput {
+                fg_hmonitor: 101,
+                tick_ms: 8000,
+            },
+            &mons,
+            &prot,
+            false,
+            true,
+        );
+        assert!(out_gp.clicked_or_keyed);
+        assert!(out_gp.is_gamepad);
+        assert_eq!(out_gp.target_monitor_id.as_deref(), Some("MON_1"));
+        assert_eq!(tracker.idle_sec_for("MON_1", 8000), 0);
+    }
+
+    #[test]
+    fn streaming_idle_hid_suppresses_false_system_fallback_and_global_idle() {
+        let mons = test_monitors();
+        let prot = vec!["MON_1".to_string()];
+        let mut tracker = ActivityTracker::new(1000);
+        tracker.ensure_monitor("MON_1", 1000);
+        tracker.apply_system_input_tick(1000, 101, &mons, &prot, false, false, (400, 400, 101));
+
+        // Untouched streaming DualSense updates last_raw_hid_seen_ms and bumps GetLastInputInfo()
+        tracker.record_raw_hid_seen(10_000);
+        let out_sys = tracker.apply_system_input_tick(
+            10_000,
+            101,
+            &mons,
+            &prot,
+            false,
+            false,
+            (400, 400, 101),
+        );
+        assert!(!out_sys.clicked_or_keyed);
+        assert!(!out_sys.real_mouse_moved);
+        assert_eq!(tracker.idle_sec_for("MON_1", 10_000), 9);
+        assert_eq!(tracker.global_idle_sec_with_sys(10_000, 10_000), 9);
+
+        // Real GamepadInput at 12_000ms resets both monitor and global idle
+        let out_gp = tracker.on_input(
+            &InputEvent::GamepadInput {
+                fg_hmonitor: 101,
+                tick_ms: 12_000,
+            },
+            &mons,
+            &prot,
+            false,
+            false,
+        );
+        assert!(out_gp.clicked_or_keyed);
+        assert_eq!(tracker.idle_sec_for("MON_1", 12_000), 0);
+        assert_eq!(tracker.global_idle_sec_with_sys(12_000, 12_000), 0);
     }
 }

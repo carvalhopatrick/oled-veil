@@ -7,7 +7,7 @@ use crate::overlay::bitmap::{CachedDib, DibShape};
 use crossbeam_channel::{Receiver, Sender};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::time::Instant;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
@@ -195,6 +195,7 @@ struct OverlaySlot {
 pub struct Win32Handle {
     cmd_tx: Sender<Win32Cmd>,
     control_hwnd: ArcControlHwnd,
+    last_raw_hid_seen_ms: std::sync::Arc<AtomicU64>,
 }
 
 #[derive(Clone)]
@@ -210,6 +211,10 @@ impl Win32Handle {
             }
         }
     }
+
+    pub fn last_raw_hid_seen_ms(&self) -> u64 {
+        self.last_raw_hid_seen_ms.load(Ordering::Acquire)
+    }
 }
 
 struct ThreadState {
@@ -223,6 +228,8 @@ struct ThreadState {
     identify_hwnds: Vec<HWND>,
     fade_timer_active: bool,
     hotkeys: HotkeyBindings,
+    hid_gamepad: crate::context::gamepad::HidGamepadTracker,
+    last_raw_hid_seen_ms: std::sync::Arc<AtomicU64>,
 }
 
 thread_local! {
@@ -234,12 +241,14 @@ pub fn spawn_win32_thread(evt_tx: Sender<Win32Event>) -> Win32Handle {
     let (cmd_tx, cmd_rx) = crossbeam_channel::unbounded();
     let control_hwnd_arc = std::sync::Arc::new(AtomicIsize::new(0));
     let control_hwnd_clone = control_hwnd_arc.clone();
+    let last_raw_hid_seen_ms = std::sync::Arc::new(AtomicU64::new(0));
+    let last_raw_hid_seen_ms_clone = last_raw_hid_seen_ms.clone();
 
     std::thread::Builder::new()
         .name("oled-veil-win32".to_string())
         .spawn(move || unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            run_win32_loop(cmd_rx, evt_tx, control_hwnd_clone);
+            run_win32_loop(cmd_rx, evt_tx, control_hwnd_clone, last_raw_hid_seen_ms_clone);
             CoUninitialize();
         })
         .expect("Failed to spawn Win32 overlay thread");
@@ -247,6 +256,7 @@ pub fn spawn_win32_thread(evt_tx: Sender<Win32Event>) -> Win32Handle {
     Win32Handle {
         cmd_tx,
         control_hwnd: ArcControlHwnd(control_hwnd_arc),
+        last_raw_hid_seen_ms,
     }
 }
 
@@ -254,6 +264,7 @@ unsafe fn run_win32_loop(
     cmd_rx: Receiver<Win32Cmd>,
     evt_tx: Sender<Win32Event>,
     control_hwnd_out: std::sync::Arc<AtomicIsize>,
+    last_raw_hid_seen_ms: std::sync::Arc<AtomicU64>,
 ) {
     let hinstance = GetModuleHandleW(None).unwrap_or_default();
     let black_brush = CreateSolidBrush(COLORREF(0));
@@ -335,6 +346,8 @@ unsafe fn run_win32_loop(
             identify_hwnds: Vec::new(),
             fade_timer_active: false,
             hotkeys: HotkeyBindings::default(),
+            hid_gamepad: crate::context::gamepad::HidGamepadTracker::default(),
+            last_raw_hid_seen_ms,
         }));
     });
 
@@ -480,7 +493,11 @@ unsafe extern "system" fn control_wnd_proc(
                 handled = true;
             }
             WM_INPUT => {
-                if let Some(ev) = handle_wm_input(lparam) {
+                if let Some(ev) = handle_wm_input(
+                    lparam,
+                    &mut state.hid_gamepad,
+                    &state.last_raw_hid_seen_ms,
+                ) {
                     let _ = state.evt_tx.send(Win32Event::Input(ev));
                 }
                 // DefWindowProcW must still run for WM_INPUT cleanup

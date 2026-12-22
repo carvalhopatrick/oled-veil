@@ -1,9 +1,10 @@
 use crate::config::{
     portable_dir, save_config_to, save_state_to, AppConfig, DebugLogController, RuntimeState,
 };
+use crate::context::gamepad::XInputGamepadPoller;
 use crate::context::input::{
-    current_cursor_pos, currently_pressed_keyboard_vkeys, is_vkey_currently_down, ActivityTracker,
-    InputEvent,
+    active_gamepad_hmonitor, current_cursor_pos, currently_pressed_keyboard_vkeys,
+    is_vkey_currently_down, ActivityTracker, InputEvent,
 };
 use crate::context::media::{MediaPoller, MediaSnapshot};
 use crate::context::power::PowerRequestChecker;
@@ -200,6 +201,7 @@ fn run_engine_loop(
     let mut long_idle = LongIdleController::default();
     let mut pixel_refresh = PixelRefreshTracker::default();
     let mut watchdog = WatchdogController::default();
+    let mut xinput_poller = XInputGamepadPoller::default();
 
     let mut session_locked = false;
     let mut display_power_on = true;
@@ -294,7 +296,9 @@ fn run_engine_loop(
                         let pos = match inp {
                             InputEvent::MouseMove { x, y, .. }
                             | InputEvent::MouseClick { x, y, .. } => (x, y),
-                            InputEvent::KeyPress { .. } | InputEvent::KeyRelease { .. } => {
+                            InputEvent::KeyPress { .. }
+                            | InputEvent::KeyRelease { .. }
+                            | InputEvent::GamepadInput { .. } => {
                                 let c = current_cursor_pos();
                                 (c.0, c.1)
                             }
@@ -330,14 +334,16 @@ fn run_engine_loop(
                             }
                         }
 
-                        let mut st = shared.runtime_state.write();
-                        desktop_icons.on_user_input(
-                            pos,
-                            out.clicked_or_keyed,
-                            out.real_mouse_moved,
-                            now_ms,
-                            &mut st,
-                        );
+                        if !out.is_gamepad {
+                            let mut st = shared.runtime_state.write();
+                            desktop_icons.on_user_input(
+                                pos,
+                                out.clicked_or_keyed,
+                                out.real_mouse_moved,
+                                now_ms,
+                                &mut st,
+                            );
+                        }
                         immediate_eval = true;
                     }
                     if out.clicked_or_keyed {
@@ -759,6 +765,7 @@ fn run_engine_loop(
 
         // 4. Evaluate Auto-Dim, Browser, Taskbar, Zones, Long-Idle -> OverlaySpecs
         auto_dim.sync_blackout_held_keys(now_ms, is_vkey_currently_down);
+        activity.record_raw_hid_seen(win32.last_raw_hid_seen_ms());
         let cursor_pos_full = current_cursor_pos();
         let cursor_xy = (cursor_pos_full.0, cursor_pos_full.1);
         let fallback_out = activity.sync_from_system_fallback(
@@ -815,6 +822,53 @@ fn run_engine_loop(
         }
         if !suppress_fallback_key && fallback_out.clicked_or_keyed {
             auto_dim.peek_active = false;
+        }
+
+        if xinput_poller.poll(now_ms) {
+            let gp_ev = InputEvent::GamepadInput {
+                fg_hmonitor: active_gamepad_hmonitor(),
+                tick_ms: now_ms,
+            };
+            let gp_out = activity.on_input(
+                &gp_ev,
+                &monitors,
+                &cfg_snap.monitors.protected_ids,
+                cfg_snap.auto_dim.wake_all_together,
+                cfg_snap.auto_dim.click_only_wake,
+            );
+            if gp_out.clicked_or_keyed {
+                let fallback_mon = monitors
+                    .iter()
+                    .find(|m| m.rect.contains_point(cursor_xy.0, cursor_xy.1))
+                    .map(|m| m.id.as_str());
+                let target_mon = gp_out.target_monitor_id.as_deref().or(fallback_mon);
+
+                if long_idle.is_in_grace(now_ms) || auto_dim.is_blackout_in_grace(now_ms) {
+                    if let Some(id) = target_mon {
+                        if last_blacked_out_ids.contains(id) {
+                            activity.update_monitor_dimmed_anchor(id, cursor_xy);
+                        }
+                    }
+                } else {
+                    let wake_all = cfg_snap.auto_dim.wake_all_together;
+                    let mut woken = long_idle.on_user_activity(target_mon, wake_all, now_ms);
+                    woken.extend(auto_dim.wake_manual_blackout(target_mon, wake_all, now_ms));
+                    if let Some(id) = target_mon {
+                        if last_blacked_out_ids.contains(id) {
+                            woken.push(id.to_string());
+                        }
+                    }
+                    for wid in woken {
+                        activity.wake_monitor(
+                            &wid,
+                            now_ms,
+                            &cfg_snap.monitors.protected_ids,
+                            wake_all,
+                        );
+                    }
+                }
+                auto_dim.peek_active = false;
+            }
         }
         let mut all_specs: Vec<OverlaySpec> = Vec::new();
         let mut monitor_statuses = Vec::new();
