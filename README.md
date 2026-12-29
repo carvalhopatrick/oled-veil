@@ -35,7 +35,7 @@
 - Includes an interactive on-screen overlay editor to pick a window and draw or resize zones directly.
 
 ### Image adjustments
-- Inspired by the features from Samsung monitors, OLED Veil can generate and apply per-monitor ICC tone-curve profiles with **Shadow Lift** and **Midtone Boost**, especially helpful for working/reading in low brightness + dark mode, and improving visibility in games; and **HDR S-Curve**, for extra HDR punch in brightness-limited OLED screens.
+- Inspired by the adjustments from Samsung monitors, OLED Veil can generate and apply per-monitor ICC tone-curve profiles with **Shadow Lift** and **Midtone Boost**, especially helpful for working/reading in low brightness + dark mode, and for improving visibility in games; and **HDR S-Curve**, for extra HDR punch in brightness-limited OLED screens.
 - Save, rename, export (`.icm`/`.icc`), and quickly switch profiles from the system tray, with automatic backup and one-click restore of your previous Windows ICC profile.
 
 ### Per-app presets & HDR control
