@@ -19,6 +19,10 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput6};
 use windows::Win32::Graphics::Gdi::{CreateDCW, DeleteDC};
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_BINARY,
+    REG_VALUE_TYPE,
+};
 use windows::Win32::System::Threading::WaitForSingleObject;
 use windows::Win32::UI::ColorSystem::{
     ColorProfileAddDisplayAssociation, ColorProfileGetDisplayDefault,
@@ -195,11 +199,11 @@ fn probe_dxgi_colorimetry(hmonitor: isize) -> Option<DisplayColorimetry> {
                                     0.0005
                                 },
                                 max_nits: if desc.MaxLuminance.is_finite()
-                                    && desc.MaxLuminance >= 50.0
+                                    && desc.MaxLuminance > 100.0
                                 {
                                     (desc.MaxLuminance as f64).clamp(50.0, 10000.0)
                                 } else {
-                                    1000.0
+                                    return None;
                                 },
                             };
                             if candidate.has_valid_primaries() {
@@ -216,6 +220,139 @@ fn probe_dxgi_colorimetry(hmonitor: isize) -> Option<DisplayColorimetry> {
         }
     }
     None
+}
+
+pub fn edid_registry_subkey_from_device_path(device_path: &str) -> Option<String> {
+    let trimmed = device_path.trim();
+    let without_prefix = trimmed
+        .strip_prefix("\\\\?\\")
+        .or_else(|| trimmed.strip_prefix("\\\\.\\"))?;
+    let without_guid = without_prefix
+        .split("#{")
+        .next()
+        .unwrap_or(without_prefix)
+        .trim_end_matches('#');
+    if without_guid.is_empty() {
+        return None;
+    }
+    let rel = without_guid.replace('#', "\\");
+    Some(format!("SYSTEM\\CurrentControlSet\\Enum\\{rel}\\Device Parameters"))
+}
+
+pub fn parse_edid_hdr_colorimetry(edid: &[u8]) -> Option<DisplayColorimetry> {
+    const EDID_HDR: [u8; 8] = [0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00];
+    if edid.len() < 128 || edid[..8] != EDID_HDR {
+        return None;
+    }
+
+    // 10-bit CIE chromaticity primaries from EDID base block bytes 25..34
+    let rx = (((edid[27] as u16) << 2) | (((edid[25] >> 6) & 0x03) as u16)) as f64 / 1024.0;
+    let ry = (((edid[28] as u16) << 2) | (((edid[25] >> 4) & 0x03) as u16)) as f64 / 1024.0;
+    let gx = (((edid[29] as u16) << 2) | (((edid[25] >> 2) & 0x03) as u16)) as f64 / 1024.0;
+    let gy = (((edid[30] as u16) << 2) | ((edid[25] & 0x03) as u16)) as f64 / 1024.0;
+    let bx = (((edid[31] as u16) << 2) | (((edid[26] >> 6) & 0x03) as u16)) as f64 / 1024.0;
+    let by = (((edid[32] as u16) << 2) | (((edid[26] >> 4) & 0x03) as u16)) as f64 / 1024.0;
+    let wx = (((edid[33] as u16) << 2) | (((edid[26] >> 2) & 0x03) as u16)) as f64 / 1024.0;
+    let wy = (((edid[34] as u16) << 2) | ((edid[26] & 0x03) as u16)) as f64 / 1024.0;
+
+    let mut base = DisplayColorimetry::hdr_default();
+    let primaries_candidate = DisplayColorimetry {
+        red_xy: [rx, ry],
+        green_xy: [gx, gy],
+        blue_xy: [bx, by],
+        white_xy: [wx, wy],
+        ..base
+    };
+    if primaries_candidate.has_valid_primaries() {
+        base = primaries_candidate;
+    }
+
+    // Walk CTA-861 extension blocks (0x02) for HDR Static Metadata Data Block (tag 7, ext tag 0x06)
+    let mut off = 128usize;
+    while off + 128 <= edid.len() {
+        let block = &edid[off..off + 128];
+        if block[0] == 0x02 {
+            let d = block[2] as usize;
+            if d > 4 && d <= 127 {
+                let mut pos = 4usize;
+                while pos < d {
+                    let header = block[pos];
+                    let tag = (header >> 5) & 0x07;
+                    let len = (header & 0x1F) as usize;
+                    if pos + 1 + len > d {
+                        break;
+                    }
+                    if tag == 7 && len >= 4 && block[pos + 1] == 0x06 && block[pos + 4] > 0 {
+                        let cv_max = block[pos + 4] as f64;
+                        let max_nits = (50.0 * 2.0_f64.powf(cv_max / 32.0)).clamp(50.0, 10000.0);
+                        let min_nits = if len >= 6 {
+                            let cv_min = block[pos + 6] as f64;
+                            (max_nits * (cv_min / 255.0).powi(2) / 100.0).clamp(0.0, 10.0)
+                        } else {
+                            0.0005
+                        };
+                        return Some(DisplayColorimetry {
+                            min_nits,
+                            max_nits,
+                            ..base
+                        });
+                    }
+                    pos += 1 + len;
+                }
+            }
+        }
+        off += 128;
+    }
+
+    None
+}
+
+fn probe_edid_colorimetry(device_path: &str) -> Option<DisplayColorimetry> {
+    let subkey = edid_registry_subkey_from_device_path(device_path)?;
+    let subkey_h = HSTRING::from(subkey);
+    unsafe {
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, &subkey_h, 0, KEY_READ, &mut hkey).is_err() {
+            return None;
+        }
+        let mut data_type = REG_VALUE_TYPE::default();
+        let mut size = 0u32;
+        let query_ok = RegQueryValueExW(
+            hkey,
+            w!("EDID"),
+            None,
+            Some(&mut data_type),
+            None,
+            Some(&mut size),
+        )
+        .is_ok()
+            && data_type == REG_BINARY
+            && size >= 128
+            && size <= 4096;
+
+        let parsed = if query_ok {
+            let mut buf = vec![0u8; size as usize];
+            if RegQueryValueExW(
+                hkey,
+                w!("EDID"),
+                None,
+                Some(&mut data_type),
+                Some(buf.as_mut_ptr()),
+                Some(&mut size),
+            )
+            .is_ok()
+            {
+                buf.truncate(size as usize);
+                parse_edid_hdr_colorimetry(&buf)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let _ = RegCloseKey(hkey);
+        parsed
+    }
 }
 
 fn is_oled_veil_profile_name(name: &str) -> bool {
@@ -259,8 +396,11 @@ pub fn probe_monitor_color_info(
             colorimetry = read_colorimetry_from_installed(&col_dir, prev);
         }
     }
-    if colorimetry.is_none() {
+    if colorimetry.is_none() && mon.hdr_enabled {
         colorimetry = probe_dxgi_colorimetry(mon.hmonitor);
+    }
+    if colorimetry.is_none() {
+        colorimetry = probe_edid_colorimetry(&mon.device_path);
     }
     let resolved_col = colorimetry.unwrap_or_else(DisplayColorimetry::hdr_default);
 
@@ -1028,5 +1168,59 @@ mod tests {
         assert_ne!(a, b);
         assert_ne!(a, c);
         assert_ne!(a, d);
+    }
+
+    #[test]
+    fn edid_registry_subkey_parses_monitor_device_path() {
+        let path = r"\\?\DISPLAY#SAM7331#5&1234abcd&0&UID4352#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+        assert_eq!(
+            edid_registry_subkey_from_device_path(path).as_deref(),
+            Some(r"SYSTEM\CurrentControlSet\Enum\DISPLAY\SAM7331\5&1234abcd&0&UID4352\Device Parameters")
+        );
+        assert_eq!(edid_registry_subkey_from_device_path(""), None);
+    }
+
+    #[test]
+    fn parse_edid_hdr_colorimetry_decodes_cta861_luminance_and_primaries() {
+        let mut edid = vec![0u8; 256];
+        edid[..8].copy_from_slice(&[0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00]);
+        // sRGB primaries encoded in 10-bit (0.64, 0.33, 0.30, 0.60, 0.15, 0.06, 0.3127, 0.3290)
+        // rx=655 (0x28F), ry=338 (0x152), gx=307 (0x133), gy=614 (0x266)
+        // bx=154 (0x09A), by=61 (0x03D), wx=320 (0x140), wy=337 (0x151)
+        edid[25] = (((0x28Fu16 & 0x03) << 6)
+            | ((0x152u16 & 0x03) << 4)
+            | ((0x133u16 & 0x03) << 2)
+            | (0x266u16 & 0x03)) as u8;
+        edid[26] = (((0x09Au16 & 0x03) << 6)
+            | ((0x03Du16 & 0x03) << 4)
+            | ((0x140u16 & 0x03) << 2)
+            | (0x151u16 & 0x03)) as u8;
+        edid[27] = (0x28F >> 2) as u8;
+        edid[28] = (0x152 >> 2) as u8;
+        edid[29] = (0x133 >> 2) as u8;
+        edid[30] = (0x266 >> 2) as u8;
+        edid[31] = (0x09A >> 2) as u8;
+        edid[32] = (0x03D >> 2) as u8;
+        edid[33] = (0x140 >> 2) as u8;
+        edid[34] = (0x151 >> 2) as u8;
+
+        // CTA-861 extension block at 128
+        edid[128] = 0x02; // CTA-861 tag
+        edid[129] = 0x03; // revision 3
+        edid[130] = 11;   // DTD offset -> data blocks at bytes 4..11
+        // Data block at offset 4: tag=7 (extended), len=6 => 0xE6
+        edid[132] = (7 << 5) | 6;
+        edid[133] = 0x06; // HDR Static Metadata Data Block
+        edid[134] = 0x04; // EOTF: ST.2084
+        edid[135] = 0x01; // Static Metadata Type 1
+        edid[136] = 98;   // cv_max = 98 => 50 * 2^(98/32) ~= 417.7 nits
+        edid[137] = 98;   // max_fall
+        edid[138] = 0;    // cv_min = 0 => 0.0 nits
+
+        let col = parse_edid_hdr_colorimetry(&edid).unwrap();
+        assert!((col.max_nits - 417.7).abs() < 0.2);
+        assert!((col.min_nits - 0.0).abs() < 1e-6);
+        assert!((col.red_xy[0] - 0.64).abs() < 0.002);
+        assert!((col.green_xy[1] - 0.60).abs() < 0.002);
     }
 }

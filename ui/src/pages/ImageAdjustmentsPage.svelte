@@ -93,19 +93,29 @@
     );
   });
 
-  // Probe Windows color info whenever selected monitor changes
+  // Probe Windows color info whenever selected monitor or its HDR state changes
   $effect(() => {
     const id = selectedMonitorId;
+    const _hdr = selectedMonitor?.hdr_enabled;
     if (!id) {
       colorInfo = null;
       return;
     }
-    api
-      .getMonitorColorInfo(id)
-      .then((info) => {
-        if (selectedMonitorId === id) colorInfo = info;
-      })
-      .catch(() => {});
+    let cancelled = false;
+    const probe = () => {
+      api
+        .getMonitorColorInfo(id)
+        .then((info) => {
+          if (!cancelled && selectedMonitorId === id) colorInfo = info;
+        })
+        .catch(() => {});
+    };
+    probe();
+    const timer = setTimeout(probe, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   });
 
   function syncDraftFromAppliedOrFirst(monId: string, targetMode: ImageProfileMode) {
