@@ -49,7 +49,7 @@
   <!-- App Identity -->
   <div class="rounded-xl border border-white/7 bg-[#151820] p-5">
     <div class="flex flex-col items-start gap-6 sm:flex-row sm:items-center">
-      <img src="/logo.svg" alt="OLED Veil" class="h-28 w-auto shrink-0 px-2 select-none" />
+      <img src="/logo-neutral-swapped-dark.svg" alt="OLED Veil" class="h-28 w-auto shrink-0 px-2 select-none" />
 
       <div class="min-w-0 flex-1 space-y-3">
         <div>

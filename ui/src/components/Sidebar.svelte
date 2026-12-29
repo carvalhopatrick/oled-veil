@@ -50,11 +50,11 @@
 <aside class="flex w-56 shrink-0 flex-col border-r border-white/7 bg-[#101217] p-3">
   <div class="mb-3 border-b border-white/7 px-3 pt-1.5 pb-4">
     <div class="font-brand text-lg font-semibold uppercase tracking-[0.22em] whitespace-nowrap select-none">
-      <span class="text-zinc-100">OLED</span>
-      <span class="veil-r">V</span><span class="veil-g">E</span><span class="veil-b">I</span><span class="veil-r">L</span>
-          <!-- switched OLED / VEIL rgb glow effects -->
-            <!-- <span class="veil-r">O</span><span class="veil-g">L</span><span class="veil-b">E</span><span class="veil-r">D</span> -->
-            <!-- <span class="text-zinc-100">VEIL</span> -->
+      <span class="veil-r">O</span><span class="veil-g">L</span><span class="veil-b">E</span><span class="veil-r">D</span>
+      <span class="text-zinc-100">VEIL</span>
+      <!-- switched OLED / VEIL rgb glow effects -->
+          <!-- <span class="text-zinc-100">OLED</span> -->
+          <!-- <span class="veil-r">V</span><span class="veil-g">E</span><span class="veil-b">I</span><span class="veil-r">L</span> -->
     </div>
   </div>
 
