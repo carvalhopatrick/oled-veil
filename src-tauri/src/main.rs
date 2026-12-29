@@ -58,13 +58,17 @@ fn main() {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
 
-    // 1. Dispatch --watchdog <parent_pid> if invoked as crash-safety child
+    // 1. Dispatch --watchdog <parent_pid> or --apply-icc <job> <res>
     let args: Vec<String> = std::env::args().collect();
     if args.len() >= 3 && args[1] == "--watchdog" {
         if let Ok(pid) = args[2].parse::<u32>() {
             watchdog::run_watchdog(pid);
         }
         return;
+    }
+    if args.len() >= 4 && args[1] == "--apply-icc" {
+        let code = features::icc::run_elevated_icc_cli(&args[2], &args[3]);
+        std::process::exit(code);
     }
     let start_minimized = args.iter().any(|a| a == "--minimized" || a == "--autostart");
 
@@ -164,6 +168,10 @@ fn main() {
             ipc::pick_exe_file,
             ipc::action_check_for_updates,
             ipc::open_external_url,
+            ipc::get_monitor_color_info,
+            ipc::apply_image_profile,
+            ipc::restore_image_profile,
+            ipc::export_image_profile,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

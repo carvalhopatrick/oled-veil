@@ -7,6 +7,7 @@
     | 'browser'
     | 'taskbar_desktop'
     | 'zones'
+    | 'image_adjustments'
     | 'oled_care'
     | 'presets_rules'
     | 'hotkeys_system'
@@ -21,15 +22,16 @@
   let { active, snapshot, hasUpdate = false, onselect }: Props = $props();
 
   const items: { id: NavSection; label: string; badge?: string }[] = [
-    { id: 'monitors', label: 'Monitors / Status' },
+    { id: 'monitors', label: 'Monitors | Status' },
     { id: 'auto_dim', label: 'Auto-Dim' },
     { id: 'browser', label: 'Browser' },
-    { id: 'taskbar_desktop', label: 'Taskbar / Desktop' },
+    { id: 'taskbar_desktop', label: 'Taskbar | Desktop' },
     { id: 'zones', label: 'Custom Zones' },
+    { id: 'image_adjustments', label: 'Image Adjustments' },
     { id: 'oled_care', label: 'Panel Care' },
-    { id: 'presets_rules', label: 'Presets / Rules' },
-    { id: 'hotkeys_system', label: 'Hotkeys / System' },
-    { id: 'about_updates', label: 'About / Updates' },
+    { id: 'presets_rules', label: 'Presets | Rules' },
+    { id: 'hotkeys_system', label: 'Hotkeys | System' },
+    { id: 'about_updates', label: 'About | Updates' },
   ];
 
   let statusPill = $derived.by(() => {

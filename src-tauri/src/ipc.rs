@@ -1,14 +1,21 @@
-use crate::config::{atomic_write_string, portable_dir, AppConfig};
+use crate::config::{
+    atomic_write_string, portable_dir, save_config_to, save_state_to, AppConfig,
+    ImageAdjustmentProfile, ImageProfileMode,
+};
 use crate::context::{list_running_apps, RunningAppInfo};
 use crate::engine::{EngineCmd, LiveSnapshot, SharedAppState};
+use crate::features::icc::{
+    apply_profile_to_monitor, generate_profile_bytes_for_monitor, probe_monitor_color_info,
+    restore_monitor_profile, MonitorColorInfo,
+};
 use crossbeam_channel::Sender;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::window::Color;
 use tauri::{
-    AppHandle, LogicalSize, Manager, State, Theme, WebviewUrl, WebviewWindowBuilder, WindowEvent,
-    Wry,
+    AppHandle, Emitter, LogicalSize, Manager, State, Theme, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent, Wry,
 };
 use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::HWND;
@@ -274,4 +281,218 @@ pub fn open_external_url(url: String) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn get_monitor_color_info(
+    monitor_id: String,
+    state: State<'_, IpcState>,
+) -> Result<MonitorColorInfo, String> {
+    let mon = state
+        .shared
+        .monitors
+        .read()
+        .iter()
+        .find(|m| m.id == monitor_id)
+        .cloned()
+        .ok_or_else(|| "Monitor not found".to_string())?;
+    let backup = state
+        .shared
+        .runtime_state
+        .read()
+        .icc_backups
+        .get(&monitor_id)
+        .cloned();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let (info, _) = probe_monitor_color_info(&mon, backup.as_ref());
+        info
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn apply_image_profile(
+    monitor_id: String,
+    profile: ImageAdjustmentProfile,
+    saved_profile_id: Option<String>,
+    app: AppHandle<Wry>,
+    state: State<'_, IpcState>,
+) -> Result<MonitorColorInfo, String> {
+    let mon = state
+        .shared
+        .monitors
+        .read()
+        .iter()
+        .find(|m| m.id == monitor_id)
+        .cloned()
+        .ok_or_else(|| "Monitor not found".to_string())?;
+    let mut backup = state
+        .shared
+        .runtime_state
+        .read()
+        .icc_backups
+        .get(&monitor_id)
+        .cloned()
+        .unwrap_or_default();
+
+    let mode = profile.mode;
+    let (info, updated_backup) = tauri::async_runtime::spawn_blocking(move || {
+        let info = apply_profile_to_monitor(&mon, &profile, &mut backup)
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>((info, backup))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let dir = portable_dir();
+    {
+        let mut st = state.shared.runtime_state.write();
+        st.icc_backups.insert(monitor_id.clone(), updated_backup);
+        let _ = save_state_to(&dir, &st);
+    }
+    {
+        let mut cfg = state.shared.config.write();
+        let entry = cfg
+            .image_adjustments
+            .per_monitor
+            .entry(monitor_id)
+            .or_default();
+        if mode == ImageProfileMode::Hdr {
+            entry.applied_hdr_active = true;
+            entry.applied_hdr_profile_id = saved_profile_id;
+        } else {
+            entry.applied_sdr_active = true;
+            entry.applied_sdr_profile_id = saved_profile_id;
+        }
+        cfg.validate_and_normalize();
+        let _ = save_config_to(&dir, &cfg);
+    }
+
+    let _ = app.emit("veil://config-changed", ());
+    let _ = state.engine_tx.send(EngineCmd::RefreshSnapshot);
+    Ok(info)
+}
+
+#[tauri::command]
+pub async fn restore_image_profile(
+    monitor_id: String,
+    mode: ImageProfileMode,
+    app: AppHandle<Wry>,
+    state: State<'_, IpcState>,
+) -> Result<MonitorColorInfo, String> {
+    let mon = state
+        .shared
+        .monitors
+        .read()
+        .iter()
+        .find(|m| m.id == monitor_id)
+        .cloned()
+        .ok_or_else(|| "Monitor not found".to_string())?;
+    let mut backup = state
+        .shared
+        .runtime_state
+        .read()
+        .icc_backups
+        .get(&monitor_id)
+        .cloned()
+        .unwrap_or_default();
+
+    let (info, updated_backup) = tauri::async_runtime::spawn_blocking(move || {
+        let info = restore_monitor_profile(&mon, mode, &mut backup)
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>((info, backup))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let dir = portable_dir();
+    {
+        let mut st = state.shared.runtime_state.write();
+        st.icc_backups.insert(monitor_id.clone(), updated_backup);
+        let _ = save_state_to(&dir, &st);
+    }
+    {
+        let mut cfg = state.shared.config.write();
+        if let Some(entry) = cfg.image_adjustments.per_monitor.get_mut(&monitor_id) {
+            if mode == ImageProfileMode::Hdr {
+                entry.applied_hdr_active = false;
+                entry.applied_hdr_profile_id = None;
+            } else {
+                entry.applied_sdr_active = false;
+                entry.applied_sdr_profile_id = None;
+            }
+        }
+        let _ = save_config_to(&dir, &cfg);
+    }
+
+    let _ = app.emit("veil://config-changed", ());
+    let _ = state.engine_tx.send(EngineCmd::RefreshSnapshot);
+    Ok(info)
+}
+
+#[tauri::command]
+pub async fn export_image_profile(
+    monitor_id: String,
+    profile: ImageAdjustmentProfile,
+    state: State<'_, IpcState>,
+) -> Result<Option<String>, String> {
+    let mon = state
+        .shared
+        .monitors
+        .read()
+        .iter()
+        .find(|m| m.id == monitor_id)
+        .cloned()
+        .ok_or_else(|| "Monitor not found".to_string())?;
+    let backup = state
+        .shared
+        .runtime_state
+        .read()
+        .icc_backups
+        .get(&monitor_id)
+        .cloned();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let safe_name: String = profile
+            .name
+            .trim()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else if c.is_whitespace() {
+                    '-'
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let safe_name = if safe_name.is_empty() {
+            "custom".to_string()
+        } else {
+            safe_name
+        };
+        let mode_str = if profile.mode == ImageProfileMode::Hdr {
+            "hdr"
+        } else {
+            "sdr"
+        };
+        let default_name = format!("oled-veil-{safe_name}-{mode_str}.icm");
+
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("ICC Color Profile", &["icm", "icc"])
+            .set_file_name(&default_name)
+            .save_file()
+        else {
+            return Ok(None);
+        };
+
+        let bytes = generate_profile_bytes_for_monitor(&mon, &profile, backup.as_ref());
+        std::fs::write(&path, &bytes).map_err(|e| format!("Failed to write ICC profile: {e}"))?;
+        Ok(Some(path.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

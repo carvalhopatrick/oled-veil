@@ -157,6 +157,47 @@ export interface SystemConfig {
   notify_updates: boolean;
 }
 
+export type ImageProfileMode = 'sdr' | 'hdr';
+export type MidtoneBoost = 'off' | 'low' | 'high';
+
+export interface ImageAdjustmentProfile {
+  id: string;
+  name: string;
+  mode: ImageProfileMode;
+  hdr_s_curve: boolean;
+  midtone_boost: MidtoneBoost;
+  shadow_lift: number;
+  min_nits_override: number | null;
+  max_nits_override: number | null;
+}
+
+export interface MonitorImageSettings {
+  show_in_tray: boolean;
+  applied_sdr_profile_id: string | null;
+  applied_hdr_profile_id: string | null;
+  applied_sdr_active: boolean;
+  applied_hdr_active: boolean;
+}
+
+export interface ImageAdjustmentsConfig {
+  profiles: ImageAdjustmentProfile[];
+  per_monitor: Record<string, MonitorImageSettings>;
+}
+
+export interface MonitorColorInfo {
+  monitor_id: string;
+  current_sdr_profile: string | null;
+  current_hdr_profile: string | null;
+  detected_min_nits: number;
+  detected_max_nits: number;
+  oled_veil_sdr_active: boolean;
+  oled_veil_hdr_active: boolean;
+  has_sdr_backup: boolean;
+  has_hdr_backup: boolean;
+  previous_sdr_profile: string | null;
+  previous_hdr_profile: string | null;
+}
+
 export interface AppConfig {
   schema_version: number;
   monitors: {
@@ -170,6 +211,7 @@ export interface AppConfig {
   oled_care: OledCareConfig;
   rules: RulesConfig;
   presets: AppPreset[];
+  image_adjustments: ImageAdjustmentsConfig;
   hotkeys: HotkeysConfig;
   system: SystemConfig;
 }
@@ -255,6 +297,17 @@ export const api = {
   pickExeFile: () => invoke<string | null>('pick_exe_file'),
   checkForUpdates: () => invoke<void>('action_check_for_updates'),
   openExternalUrl: (url: string) => invoke<void>('open_external_url', { url }),
+  getMonitorColorInfo: (monitorId: string) =>
+    invoke<MonitorColorInfo>('get_monitor_color_info', { monitorId }),
+  applyImageProfile: (
+    monitorId: string,
+    profile: ImageAdjustmentProfile,
+    savedProfileId: string | null,
+  ) => invoke<MonitorColorInfo>('apply_image_profile', { monitorId, profile, savedProfileId }),
+  restoreImageProfile: (monitorId: string, mode: ImageProfileMode) =>
+    invoke<MonitorColorInfo>('restore_image_profile', { monitorId, mode }),
+  exportImageProfile: (monitorId: string, profile: ImageAdjustmentProfile) =>
+    invoke<string | null>('export_image_profile', { monitorId, profile }),
   onStatusTick: (cb: (snap: LiveSnapshot) => void): Promise<UnlistenFn> =>
     listen<LiveSnapshot>('veil://status-tick', (e) => cb(e.payload)),
   onConfigChanged: (cb: () => void): Promise<UnlistenFn> =>

@@ -363,8 +363,10 @@ mod tests {
             is_primary: true,
             hdr_supported: true,
             hdr_enabled: hdr,
+            acm_enabled: false,
             adapter_id_low: 0,
             adapter_id_high: 0,
+            source_id: 0,
             target_id: 1,
         }
     }

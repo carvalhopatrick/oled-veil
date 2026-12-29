@@ -78,6 +78,7 @@ pub struct AppConfig {
     pub oled_care: OledCareConfig,
     pub rules: RulesConfig,
     pub presets: Vec<AppPreset>,
+    pub image_adjustments: ImageAdjustmentsConfig,
     pub hotkeys: HotkeysConfig,
     pub system: SystemConfig,
 }
@@ -94,6 +95,7 @@ impl Default for AppConfig {
             oled_care: OledCareConfig::default(),
             rules: RulesConfig::default(),
             presets: Vec::new(),
+            image_adjustments: ImageAdjustmentsConfig::default(),
             hotkeys: HotkeysConfig::default(),
             system: SystemConfig::default(),
         }
@@ -598,6 +600,40 @@ impl AppConfig {
             normalize_exe_list(&mut preset.exes);
         }
 
+        for profile in &mut self.image_adjustments.profiles {
+            if profile.id.trim().is_empty() {
+                profile.id = uuid::Uuid::new_v4().to_string();
+            }
+            let trimmed = profile.name.trim().to_string();
+            profile.name = if trimmed.is_empty() {
+                "Untitled Profile".to_string()
+            } else {
+                trimmed
+            };
+            profile.shadow_lift = profile.shadow_lift.clamp(-5, 5);
+            if profile.mode == ImageProfileMode::Sdr {
+                profile.hdr_s_curve = false;
+                profile.min_nits_override = None;
+                profile.max_nits_override = None;
+            } else {
+                profile.min_nits_override = profile
+                    .min_nits_override
+                    .filter(|v| v.is_finite())
+                    .map(|v| v.clamp(0.0, 10.0));
+                profile.max_nits_override = profile
+                    .max_nits_override
+                    .filter(|v| v.is_finite())
+                    .map(|v| v.clamp(50.0, 10000.0));
+                if let (Some(min_n), Some(max_n)) =
+                    (profile.min_nits_override, profile.max_nits_override)
+                {
+                    if max_n < min_n + 1.0 {
+                        profile.max_nits_override = Some((min_n + 1.0).clamp(50.0, 10000.0));
+                    }
+                }
+            }
+        }
+
         // Safety guard: hide_tray_icon is only allowed when open_settings hotkey is non-empty.
         if self.hotkeys.open_settings.trim().is_empty() {
             self.system.hide_tray_icon = false;
@@ -638,6 +674,9 @@ impl AppConfig {
                 self.presets = def.presets;
                 self.rules = def.rules;
             }
+            "image_adjustments" => {
+                self.image_adjustments = def.image_adjustments;
+            }
             "hotkeys_system" => {
                 let keep_notify_updates = self.system.notify_updates;
                 self.hotkeys = def.hotkeys;
@@ -669,6 +708,88 @@ fn normalize_exe_list(list: &mut Vec<String>) {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageProfileMode {
+    Sdr,
+    Hdr,
+}
+
+impl Default for ImageProfileMode {
+    fn default() -> Self {
+        Self::Sdr
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum MidtoneBoost {
+    Off,
+    Low,
+    High,
+}
+
+impl Default for MidtoneBoost {
+    fn default() -> Self {
+        Self::Off
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ImageAdjustmentProfile {
+    pub id: String,
+    pub name: String,
+    pub mode: ImageProfileMode,
+    pub hdr_s_curve: bool,
+    pub midtone_boost: MidtoneBoost,
+    pub shadow_lift: i8,
+    pub min_nits_override: Option<f32>,
+    pub max_nits_override: Option<f32>,
+}
+
+impl Default for ImageAdjustmentProfile {
+    fn default() -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: "New Profile".to_string(),
+            mode: ImageProfileMode::Sdr,
+            hdr_s_curve: false,
+            midtone_boost: MidtoneBoost::Off,
+            shadow_lift: 0,
+            min_nits_override: None,
+            max_nits_override: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct MonitorImageSettings {
+    pub show_in_tray: bool,
+    pub applied_sdr_profile_id: Option<String>,
+    pub applied_hdr_profile_id: Option<String>,
+    pub applied_sdr_active: bool,
+    pub applied_hdr_active: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ImageAdjustmentsConfig {
+    pub profiles: Vec<ImageAdjustmentProfile>,
+    pub per_monitor: BTreeMap<String, MonitorImageSettings>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct MonitorIccBackup {
+    pub previous_sdr_profile: Option<String>,
+    pub previous_hdr_profile: Option<String>,
+    pub installed_sdr_filename: Option<String>,
+    pub installed_hdr_filename: Option<String>,
+    pub generation_counter: u32,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct DirtyHdrEntry {
@@ -686,6 +807,7 @@ pub struct RuntimeState {
     pub dirty_desktop_icons_hidden: bool,
     pub dirty_taskbar_hwnds: Vec<isize>,
     pub dirty_hdr_restore: Vec<DirtyHdrEntry>,
+    pub icc_backups: BTreeMap<String, MonitorIccBackup>,
     pub settings_window_width: Option<u32>,
     pub settings_window_height: Option<u32>,
     pub last_notified_update_tag: String,
@@ -914,5 +1036,55 @@ mod tests {
         drop(w2);
         ctrl.set_enabled(false);
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn image_adjustments_config_round_trip_and_clamping() {
+        let legacy_toml = r#"
+schema_version = 1
+[monitors]
+protected_ids = ["MON_1"]
+"#;
+        let legacy: AppConfig = toml::from_str(legacy_toml).unwrap();
+        assert!(legacy.image_adjustments.profiles.is_empty());
+        assert!(legacy.image_adjustments.per_monitor.is_empty());
+
+        let mut cfg = AppConfig::default();
+        cfg.image_adjustments.profiles.push(ImageAdjustmentProfile {
+            id: "  ".to_string(),
+            name: "  ".to_string(),
+            mode: ImageProfileMode::Sdr,
+            hdr_s_curve: true,
+            midtone_boost: MidtoneBoost::High,
+            shadow_lift: 12,
+            min_nits_override: Some(0.01),
+            max_nits_override: Some(1200.0),
+        });
+        cfg.image_adjustments.profiles.push(ImageAdjustmentProfile {
+            id: "hdr-1".to_string(),
+            name: "  Vivid HDR  ".to_string(),
+            mode: ImageProfileMode::Hdr,
+            hdr_s_curve: true,
+            midtone_boost: MidtoneBoost::Low,
+            shadow_lift: -9,
+            min_nits_override: Some(-1.0),
+            max_nits_override: Some(20000.0),
+        });
+        cfg.validate_and_normalize();
+
+        let p0 = &cfg.image_adjustments.profiles[0];
+        assert!(!p0.id.is_empty());
+        assert_eq!(p0.name, "Untitled Profile");
+        assert!(!p0.hdr_s_curve);
+        assert_eq!(p0.shadow_lift, 5);
+        assert_eq!(p0.min_nits_override, None);
+        assert_eq!(p0.max_nits_override, None);
+
+        let p1 = &cfg.image_adjustments.profiles[1];
+        assert_eq!(p1.name, "Vivid HDR");
+        assert!(p1.hdr_s_curve);
+        assert_eq!(p1.shadow_lift, -5);
+        assert_eq!(p1.min_nits_override, Some(0.0));
+        assert_eq!(p1.max_nits_override, Some(10000.0));
     }
 }

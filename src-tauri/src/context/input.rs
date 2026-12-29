@@ -665,8 +665,10 @@ mod tests {
                 is_primary: true,
                 hdr_supported: true,
                 hdr_enabled: false,
+                acm_enabled: false,
                 adapter_id_low: 0,
                 adapter_id_high: 0,
+                source_id: 0,
                 target_id: 1,
             },
             MonitorInfo {
@@ -682,8 +684,10 @@ mod tests {
                 is_primary: false,
                 hdr_supported: false,
                 hdr_enabled: false,
+                acm_enabled: false,
                 adapter_id_low: 0,
                 adapter_id_high: 0,
+                source_id: 0,
                 target_id: 2,
             },
         ]

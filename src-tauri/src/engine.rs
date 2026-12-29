@@ -86,6 +86,15 @@ pub struct LiveSnapshot {
     pub update_status: UpdateStatus,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayImageMonitor {
+    pub id: String,
+    pub friendly_name: String,
+    pub hdr_enabled: bool,
+    pub applied_profile_id: Option<String>,
+    pub applied_active: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct EngineSnapshot {
     pub paused: bool,
@@ -98,6 +107,7 @@ pub struct EngineSnapshot {
     pub pixel_refresh_elapsed: String,
     pub pixel_refresh_target: String,
     pub pixel_refresh_overdue: bool,
+    pub tray_image_monitors: Vec<TrayImageMonitor>,
 }
 
 pub enum EngineCmd {
@@ -122,6 +132,8 @@ pub enum EngineCmd {
     SaveWindowSize(u32, u32),
     EnsureRawInput,
     CheckForUpdates { notify_toast: bool },
+    ApplySavedImageProfile { monitor_id: String, profile_id: String },
+    RestoreMonitorImageProfile { monitor_id: String },
     RefreshSnapshot,
     Quit,
 }
@@ -235,6 +247,7 @@ fn run_engine_loop(
         pixel_refresh_elapsed: PixelRefreshTracker::format_elapsed(&shared.runtime_state.read()),
         pixel_refresh_target: format_target_duration(&shared.config.read()),
         pixel_refresh_overdue: false,
+        tray_image_monitors: build_tray_image_monitors(&monitors, &shared.config.read()),
     };
     let mut tray_ctrl = TrayController::new(&app, &shared.config.read(), &initial_tray_snap, cmd_tx.clone()).ok();
 
@@ -659,6 +672,124 @@ fn run_engine_loop(
                         0,
                         notify_toast,
                     );
+                }
+                EngineCmd::ApplySavedImageProfile {
+                    monitor_id,
+                    profile_id,
+                } => {
+                    let sh = shared.clone();
+                    let tx = cmd_tx.clone();
+                    let app_h = app.clone();
+                    let dir_c = dir.clone();
+                    std::thread::spawn(move || {
+                        let mon_opt = sh.monitors.read().iter().find(|m| m.id == monitor_id).cloned();
+                        let prof_opt = sh
+                            .config
+                            .read()
+                            .image_adjustments
+                            .profiles
+                            .iter()
+                            .find(|p| p.id == profile_id)
+                            .cloned();
+                        let (Some(mon), Some(prof)) = (mon_opt, prof_opt) else {
+                            return;
+                        };
+                        let mut backup = sh
+                            .runtime_state
+                            .read()
+                            .icc_backups
+                            .get(&monitor_id)
+                            .cloned()
+                            .unwrap_or_default();
+                        if let Err(e) = crate::features::icc::apply_profile_to_monitor(
+                            &mon,
+                            &prof,
+                            &mut backup,
+                        ) {
+                            tracing::warn!("Tray image profile apply failed: {e}");
+                            return;
+                        }
+                        {
+                            let mut st = sh.runtime_state.write();
+                            st.icc_backups.insert(monitor_id.clone(), backup);
+                            let _ = save_state_to(&dir_c, &st);
+                        }
+                        {
+                            let mut cfg = sh.config.write();
+                            let entry = cfg
+                                .image_adjustments
+                                .per_monitor
+                                .entry(monitor_id)
+                                .or_default();
+                            if prof.mode == crate::config::ImageProfileMode::Hdr {
+                                entry.applied_hdr_active = true;
+                                entry.applied_hdr_profile_id = Some(profile_id);
+                            } else {
+                                entry.applied_sdr_active = true;
+                                entry.applied_sdr_profile_id = Some(profile_id);
+                            }
+                            let _ = save_config_to(&dir_c, &cfg);
+                        }
+                        let _ = app_h.emit("veil://config-changed", ());
+                        let _ = tx.send(EngineCmd::RefreshSnapshot);
+                    });
+                }
+                EngineCmd::RestoreMonitorImageProfile { monitor_id } => {
+                    let sh = shared.clone();
+                    let tx = cmd_tx.clone();
+                    let app_h = app.clone();
+                    let dir_c = dir.clone();
+                    std::thread::spawn(move || {
+                        let Some(mon) = sh
+                            .monitors
+                            .read()
+                            .iter()
+                            .find(|m| m.id == monitor_id)
+                            .cloned()
+                        else {
+                            return;
+                        };
+                        let mode = if mon.hdr_enabled {
+                            crate::config::ImageProfileMode::Hdr
+                        } else {
+                            crate::config::ImageProfileMode::Sdr
+                        };
+                        let mut backup = sh
+                            .runtime_state
+                            .read()
+                            .icc_backups
+                            .get(&monitor_id)
+                            .cloned()
+                            .unwrap_or_default();
+                        if let Err(e) =
+                            crate::features::icc::restore_monitor_profile(&mon, mode, &mut backup)
+                        {
+                            tracing::warn!("Tray image profile restore failed: {e}");
+                            return;
+                        }
+                        {
+                            let mut st = sh.runtime_state.write();
+                            st.icc_backups.insert(monitor_id.clone(), backup);
+                            let _ = save_state_to(&dir_c, &st);
+                        }
+                        {
+                            let mut cfg = sh.config.write();
+                            if let Some(entry) =
+                                cfg.image_adjustments.per_monitor.get_mut(&monitor_id)
+                            {
+                                if mode == crate::config::ImageProfileMode::Hdr {
+                                    entry.applied_hdr_active = false;
+                                    entry.applied_hdr_profile_id = None;
+                                } else {
+                                    entry.applied_sdr_active = false;
+                                    entry.applied_sdr_profile_id = None;
+                                }
+                            }
+                            let _ = save_config_to(&dir_c, &cfg);
+                        }
+                        let _ = app_h.emit("veil://config-changed", ());
+                        let _ = tx.send(EngineCmd::RefreshSnapshot);
+                    });
                 }
                 EngineCmd::RefreshSnapshot => {
                     last_ui_emit = Instant::now() - Duration::from_millis(500);
@@ -1158,6 +1289,7 @@ fn run_engine_loop(
                 pixel_refresh_elapsed: pr_elapsed,
                 pixel_refresh_target: pr_target,
                 pixel_refresh_overdue: pr_status == PixelRefreshStatus::Overdue,
+                tray_image_monitors: build_tray_image_monitors(&monitors, &cfg_snap),
             };
             tc.sync(&app, &cfg_snap, &es);
         }
@@ -1234,6 +1366,36 @@ fn handle_hotkey_action(
             auto_dim.peek_active = false;
         }
     }
+}
+
+fn build_tray_image_monitors(monitors: &[MonitorInfo], cfg: &AppConfig) -> Vec<TrayImageMonitor> {
+    monitors
+        .iter()
+        .filter_map(|m| {
+            let settings = cfg.image_adjustments.per_monitor.get(&m.id)?;
+            if !settings.show_in_tray {
+                return None;
+            }
+            let (applied_profile_id, applied_active) = if m.hdr_enabled {
+                (
+                    settings.applied_hdr_profile_id.clone(),
+                    settings.applied_hdr_active,
+                )
+            } else {
+                (
+                    settings.applied_sdr_profile_id.clone(),
+                    settings.applied_sdr_active,
+                )
+            };
+            Some(TrayImageMonitor {
+                id: m.id.clone(),
+                friendly_name: m.friendly_name.clone(),
+                hdr_enabled: m.hdr_enabled,
+                applied_profile_id,
+                applied_active,
+            })
+        })
+        .collect()
 }
 
 fn compute_protected_bounds(monitors: &[MonitorInfo], prot: &HashSet<&str>) -> RectI {

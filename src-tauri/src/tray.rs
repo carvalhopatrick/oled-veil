@@ -1,5 +1,5 @@
-use crate::config::AppConfig;
-use crate::engine::{EngineCmd, EngineSnapshot};
+use crate::config::{AppConfig, ImageProfileMode};
+use crate::engine::{EngineCmd, EngineSnapshot, TrayImageMonitor};
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -91,6 +91,19 @@ impl TrayController {
                         let pid = other.trim_start_matches("preset_pin:").to_string();
                         let _ = engine_tx.send(EngineCmd::PinPreset(Some(pid)));
                     }
+                    other if other.starts_with("img_restore:") => {
+                        let monitor_id = other.trim_start_matches("img_restore:").to_string();
+                        let _ = engine_tx.send(EngineCmd::RestoreMonitorImageProfile { monitor_id });
+                    }
+                    other if other.starts_with("img_apply:") => {
+                        let rest = other.trim_start_matches("img_apply:");
+                        if let Some((monitor_id, profile_id)) = rest.split_once('\t') {
+                            let _ = engine_tx.send(EngineCmd::ApplySavedImageProfile {
+                                monitor_id: monitor_id.to_string(),
+                                profile_id: profile_id.to_string(),
+                            });
+                        }
+                    }
                     _ => {}
                 }
             })
@@ -171,8 +184,21 @@ fn build_tooltip(snap: &EngineSnapshot) -> String {
 }
 
 fn menu_key(cfg: &AppConfig, snap: &EngineSnapshot) -> String {
+    let mut img_key = String::new();
+    for m in &snap.tray_image_monitors {
+        img_key.push_str(&format!(
+            "|{}:{}:{}:{}",
+            m.id,
+            m.hdr_enabled,
+            m.applied_active,
+            m.applied_profile_id.as_deref().unwrap_or("")
+        ));
+    }
+    for p in &cfg.image_adjustments.profiles {
+        img_key.push_str(&format!(";{}:{}:{:?}", p.id, p.name, p.mode));
+    }
     format!(
-        "{}:{}:{}:{}:{}:{}:{}:{}",
+        "{}:{}:{}:{}:{}:{}:{}:{}:{}",
         snap.paused,
         snap.manual_dim,
         snap.manual_blackout,
@@ -181,7 +207,67 @@ fn menu_key(cfg: &AppConfig, snap: &EngineSnapshot) -> String {
         snap.pixel_refresh_elapsed,
         snap.pixel_refresh_target,
         cfg.presets.len(),
+        img_key,
     )
+}
+
+fn populate_monitor_image_submenu(
+    app: &AppHandle<Wry>,
+    sub: &Submenu<Wry>,
+    cfg: &AppConfig,
+    m: &TrayImageMonitor,
+) -> anyhow::Result<()> {
+    let mode = if m.hdr_enabled {
+        ImageProfileMode::Hdr
+    } else {
+        ImageProfileMode::Sdr
+    };
+    let restore_item = CheckMenuItem::with_id(
+        app,
+        format!("img_restore:{}", m.id),
+        "Restore Original",
+        true,
+        !m.applied_active,
+        None::<&str>,
+    )?;
+    sub.append(&restore_item)?;
+
+    let matching: Vec<_> = cfg
+        .image_adjustments
+        .profiles
+        .iter()
+        .filter(|p| p.mode == mode)
+        .collect();
+
+    let sep = PredefinedMenuItem::separator(app)?;
+    sub.append(&sep)?;
+
+    if matching.is_empty() {
+        let mode_str = if m.hdr_enabled { "HDR" } else { "SDR" };
+        let empty_item = MenuItem::with_id(
+            app,
+            format!("img_empty:{}", m.id),
+            format!("(No saved {mode_str} profiles)"),
+            false,
+            None::<&str>,
+        )?;
+        sub.append(&empty_item)?;
+    } else {
+        for p in matching {
+            let is_checked =
+                m.applied_active && m.applied_profile_id.as_deref() == Some(p.id.as_str());
+            let item = CheckMenuItem::with_id(
+                app,
+                format!("img_apply:{}\t{}", m.id, p.id),
+                &p.name,
+                true,
+                is_checked,
+                None::<&str>,
+            )?;
+            sub.append(&item)?;
+        }
+    }
+    Ok(())
 }
 
 fn build_tray_menu(
@@ -245,6 +331,38 @@ fn build_tray_menu(
         preset_sub.append(&item)?;
     }
 
+    let mut menu_items: Vec<&dyn tauri::menu::IsMenuItem<Wry>> = vec![
+        &open_settings,
+        &sep1,
+        &pause,
+        &manual_dim,
+        &manual_blackout,
+        &toggle_hdr,
+        &preset_sub,
+    ];
+
+    let image_profile_sub = if !snap.tray_image_monitors.is_empty() {
+        let sub = Submenu::new(app, "Image Profile", true)?;
+        if snap.tray_image_monitors.len() == 1 {
+            populate_monitor_image_submenu(app, &sub, cfg, &snap.tray_image_monitors[0])?;
+        } else {
+            for m in &snap.tray_image_monitors {
+                let mode_str = if m.hdr_enabled { "HDR" } else { "SDR" };
+                let mon_sub =
+                    Submenu::new(app, format!("{} ({mode_str})", m.friendly_name), true)?;
+                populate_monitor_image_submenu(app, &mon_sub, cfg, m)?;
+                sub.append(&mon_sub)?;
+            }
+        }
+        Some(sub)
+    } else {
+        None
+    };
+
+    if let Some(ref img_sub) = image_profile_sub {
+        menu_items.push(img_sub);
+    }
+
     let sep2 = PredefinedMenuItem::separator(app)?;
     let pr_label = format!(
         "Mark Pixel Refreshed ({} / {})",
@@ -261,23 +379,9 @@ fn build_tray_menu(
     let sep3 = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Quit OLED Veil", true, None::<&str>)?;
 
-    let menu = Menu::with_items(
-        app,
-        &[
-            &open_settings,
-            &sep1,
-            &pause,
-            &manual_dim,
-            &manual_blackout,
-            &toggle_hdr,
-            &preset_sub,
-            &sep2,
-            &mark_refreshed,
-            &restore,
-            &sep3,
-            &quit,
-        ],
-    )?;
+    menu_items.extend_from_slice(&[&sep2, &mark_refreshed, &restore, &sep3, &quit]);
+
+    let menu = Menu::with_items(app, &menu_items)?;
     Ok(menu)
 }
 

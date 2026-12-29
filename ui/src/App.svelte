@@ -7,6 +7,7 @@
   import BrowserPage from './pages/BrowserPage.svelte';
   import TaskbarDesktopPage from './pages/TaskbarDesktopPage.svelte';
   import ZonesPage from './pages/ZonesPage.svelte';
+  import ImageAdjustmentsPage from './pages/ImageAdjustmentsPage.svelte';
   import OledCarePage from './pages/OledCarePage.svelte';
   import PresetsRulesPage from './pages/PresetsRulesPage.svelte';
   import HotkeysSystemPage from './pages/HotkeysSystemPage.svelte';
@@ -91,7 +92,7 @@
 <div class="flex h-full w-full overflow-hidden bg-[#0B0C0F] text-zinc-100">
   <Sidebar active={activeSection} {snapshot} {hasUpdate} onselect={(s) => (activeSection = s)} />
 
-  <main class="flex-1 overflow-y-auto p-6">
+  <main class="flex-1 overflow-y-auto overflow-x-hidden p-6">
     {#if !config}
       <div class="flex h-full items-center justify-center text-sm text-zinc-500">
         Loading OLED Veil configuration…
@@ -129,6 +130,13 @@
             {config}
             onchange={handleConfigChange}
             onreset={() => api.resetSection('zones')}
+          />
+        {:else if activeSection === 'image_adjustments'}
+          <ImageAdjustmentsPage
+            {config}
+            {snapshot}
+            onchange={handleConfigChange}
+            onreset={() => api.resetSection('image_adjustments')}
           />
         {:else if activeSection === 'oled_care'}
           <OledCarePage

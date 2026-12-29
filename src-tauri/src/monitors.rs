@@ -82,8 +82,10 @@ pub struct MonitorInfo {
     pub is_primary: bool,
     pub hdr_supported: bool,
     pub hdr_enabled: bool,
+    pub acm_enabled: bool,
     pub adapter_id_low: u32,
     pub adapter_id_high: i32,
+    pub source_id: u32,
     pub target_id: u32,
 }
 
@@ -121,13 +123,14 @@ struct DisplayConfigSetHdrState {
     enable_hdr: u32,
 }
 
-fn parse_advanced_color_info_2(value: u32, active_color_mode: i32) -> (bool, bool) {
+fn parse_advanced_color_info_2(value: u32, active_color_mode: i32) -> (bool, bool, bool) {
     let hdr_supported = (value & (1 << 4)) != 0;
     let hdr_enabled = active_color_mode == DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR;
-    (hdr_supported, hdr_enabled)
+    let acm_enabled = active_color_mode == 1 || (value & (1 << 7)) != 0;
+    (hdr_supported, hdr_enabled, acm_enabled)
 }
 
-fn parse_advanced_color_info_legacy(value: u32) -> (bool, bool) {
+fn parse_advanced_color_info_legacy(value: u32) -> (bool, bool, bool) {
     let supported = (value & 1) != 0;
     let enabled = (value & (1 << 1)) != 0;
     let wide_color_enforced = (value & (1 << 2)) != 0;
@@ -135,6 +138,7 @@ fn parse_advanced_color_info_legacy(value: u32) -> (bool, bool) {
     (
         supported && !force_disabled,
         enabled && !wide_color_enforced && !force_disabled,
+        wide_color_enforced && !force_disabled,
     )
 }
 
@@ -149,9 +153,11 @@ struct DisplayConfigTargetMeta {
     friendly_name: String,
     gdi_name: String,
     adapter_id: LUID,
+    source_id: u32,
     target_id: u32,
     hdr_supported: bool,
     hdr_enabled: bool,
+    acm_enabled: bool,
 }
 
 fn query_display_config_meta() -> HashMap<String, DisplayConfigTargetMeta> {
@@ -230,7 +236,7 @@ fn query_display_config_meta() -> HashMap<String, DisplayConfigTargetMeta> {
                 gdi_name.clone()
             };
 
-            let (hdr_supported, hdr_enabled) =
+            let (hdr_supported, hdr_enabled, acm_enabled) =
                 query_target_hdr(path.targetInfo.adapterId, target_id);
 
             result.insert(
@@ -241,9 +247,11 @@ fn query_display_config_meta() -> HashMap<String, DisplayConfigTargetMeta> {
                     friendly_name,
                     gdi_name,
                     adapter_id: path.targetInfo.adapterId,
+                    source_id,
                     target_id,
                     hdr_supported,
                     hdr_enabled,
+                    acm_enabled,
                 },
             );
         }
@@ -251,7 +259,7 @@ fn query_display_config_meta() -> HashMap<String, DisplayConfigTargetMeta> {
     result
 }
 
-unsafe fn query_target_hdr(adapter_id: LUID, target_id: u32) -> (bool, bool) {
+unsafe fn query_target_hdr(adapter_id: LUID, target_id: u32) -> (bool, bool, bool) {
     let mut info2: DisplayConfigGetAdvancedColorInfo2 = std::mem::zeroed();
     info2.header.r#type = windows::Win32::Devices::Display::DISPLAYCONFIG_DEVICE_INFO_TYPE(
         DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2,
@@ -271,7 +279,7 @@ unsafe fn query_target_hdr(adapter_id: LUID, target_id: u32) -> (bool, bool) {
     if DisplayConfigGetDeviceInfo(&mut info.header) == 0 {
         return parse_advanced_color_info_legacy(info.value);
     }
-    (false, false)
+    (false, false, false)
 }
 
 unsafe extern "system" fn enum_monitor_cb(
@@ -342,8 +350,10 @@ pub fn enumerate_monitors() -> Vec<MonitorInfo> {
                 is_primary,
                 hdr_supported: meta.hdr_supported,
                 hdr_enabled: meta.hdr_enabled,
+                acm_enabled: meta.acm_enabled,
                 adapter_id_low: meta.adapter_id.LowPart,
                 adapter_id_high: meta.adapter_id.HighPart,
+                source_id: meta.source_id,
                 target_id: meta.target_id,
             });
         } else {
@@ -360,8 +370,10 @@ pub fn enumerate_monitors() -> Vec<MonitorInfo> {
                 is_primary,
                 hdr_supported: false,
                 hdr_enabled: false,
+                acm_enabled: false,
                 adapter_id_low: 0,
                 adapter_id_high: 0,
+                source_id: 0,
                 target_id: 0,
             });
         }
@@ -466,10 +478,14 @@ pub fn refresh_monitor_hdr_states(monitors: &mut [MonitorInfo]) -> bool {
             LowPart: mon.adapter_id_low,
             HighPart: mon.adapter_id_high,
         };
-        let (hdr_supported, hdr_enabled) = unsafe { query_target_hdr(luid, mon.target_id) };
-        if mon.hdr_supported != hdr_supported || mon.hdr_enabled != hdr_enabled {
+        let (hdr_supported, hdr_enabled, acm_enabled) = unsafe { query_target_hdr(luid, mon.target_id) };
+        if mon.hdr_supported != hdr_supported
+            || mon.hdr_enabled != hdr_enabled
+            || mon.acm_enabled != acm_enabled
+        {
             mon.hdr_supported = hdr_supported;
             mon.hdr_enabled = hdr_enabled;
+            mon.acm_enabled = acm_enabled;
             changed = true;
         }
     }
@@ -485,18 +501,18 @@ mod tests {
 
     #[test]
     fn parse_v2_distinguishes_sdr_acm_wcg_and_hdr() {
-        assert_eq!(parse_advanced_color_info_2(0x51, 0), (true, false));
-        assert_eq!(parse_advanced_color_info_2(0xD7, 1), (true, false));
-        assert_eq!(parse_advanced_color_info_2(0xC3, 1), (false, false));
-        assert_eq!(parse_advanced_color_info_2(0xF3, 2), (true, true));
-        assert_eq!(parse_advanced_color_info_2(0x71, 0), (true, false));
+        assert_eq!(parse_advanced_color_info_2(0x51, 0), (true, false, false));
+        assert_eq!(parse_advanced_color_info_2(0xD7, 1), (true, false, true));
+        assert_eq!(parse_advanced_color_info_2(0xC3, 1), (false, false, true));
+        assert_eq!(parse_advanced_color_info_2(0xF3, 2), (true, true, true));
+        assert_eq!(parse_advanced_color_info_2(0x71, 0), (true, false, false));
     }
 
     #[test]
     fn parse_legacy_filters_wide_color_enforced_and_force_disabled() {
-        assert_eq!(parse_advanced_color_info_legacy(0x1), (true, false));
-        assert_eq!(parse_advanced_color_info_legacy(0x7), (true, false));
-        assert_eq!(parse_advanced_color_info_legacy(0x3), (true, true));
-        assert_eq!(parse_advanced_color_info_legacy(0xB), (false, false));
+        assert_eq!(parse_advanced_color_info_legacy(0x1), (true, false, false));
+        assert_eq!(parse_advanced_color_info_legacy(0x7), (true, false, true));
+        assert_eq!(parse_advanced_color_info_legacy(0x3), (true, true, false));
+        assert_eq!(parse_advanced_color_info_legacy(0xB), (false, false, false));
     }
 }

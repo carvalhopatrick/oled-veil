@@ -34,6 +34,10 @@
 - Dim specific static UI regions (chat sidebars, tool panels, or the RPG minimap slowly engraving itself into your panel) using rectangles, circles, edge-pinned panels, or inverted cutouts with hover undim.
 - Includes an interactive on-screen overlay editor to pick a window and draw or resize zones directly.
 
+### Image adjustments
+- Generate and apply per-monitor SDR (`vcgt`) and Windows HDR (`MHC2`) ICC tone-curve profiles with **Shadow Lift**, **Midtone Boost**, and **HDR S-Curve** controls plus a live curve preview.
+- Save, rename, export (`.icm`/`.icc`), and quickly switch profiles from the system tray, with automatic backup and one-click restore of your previous Windows ICC profile.
+
 ### Per-app presets & HDR control
 - Priority-ordered presets matched by running or foreground app (plus manual pinning from the UI or tray) that can override dim rules, taskbar auto-hide, and HDR state.
 - Distinguishes true HDR from Windows Automatic Color Management (WCG/ACM) on Windows 11 24H2+ and automatically reverts preset HDR changes when deactivated or on exit.
