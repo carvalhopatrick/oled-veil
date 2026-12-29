@@ -345,6 +345,7 @@ impl BrowserDimmer {
     }
 
     const REMEASURE_INTERVAL_MS: u64 = 4000;
+    const REMEASURE_RETRY_MS: u64 = 1000;
 
     fn resolve_geometry(
         &mut self,
@@ -374,8 +375,12 @@ impl BrowserDimmer {
             let cached = self.metrics_cache.lock().get(&w.hwnd).copied();
             let stale = match cached {
                 Some(c) => {
-                    c.win_rect != w.rect
-                        || now_ms.saturating_sub(c.attempted_at_ms) > Self::REMEASURE_INTERVAL_MS
+                    let interval = if c.metrics.is_none() {
+                        Self::REMEASURE_RETRY_MS
+                    } else {
+                        Self::REMEASURE_INTERVAL_MS
+                    };
+                    c.win_rect != w.rect || now_ms.saturating_sub(c.attempted_at_ms) > interval
                 }
                 None => true,
             };
@@ -479,34 +484,101 @@ fn slice_eq_ascii(slice: &[u16], ascii: &str) -> bool {
             .all(|(&u, b)| u == b as u16)
 }
 
+const MIN_SIDEBAR_PX: i32 = 20;
+const VIEWPORT_OVERFLOW_TOLERANCE_PX: i32 = 16;
+
+fn intersect_rect(a: RectI, b: RectI) -> RectI {
+    let left = a.left.max(b.left);
+    let top = a.top.max(b.top);
+    let right = a.right.min(b.right);
+    let bottom = a.bottom.min(b.bottom);
+    if right <= left || bottom <= top {
+        RectI {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        }
+    } else {
+        RectI {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+}
+
+fn select_best_viewport_rect(candidates: &[(RectI, bool)], win_rect: RectI) -> Option<RectI> {
+    if win_rect.width() <= 0 || win_rect.height() <= 0 {
+        return None;
+    }
+
+    let mut best: Option<((bool, i64), RectI)> = None;
+    for &(v, is_offscreen) in candidates {
+        if is_offscreen {
+            continue;
+        }
+        let inter = intersect_rect(v, win_rect);
+        if inter.width() <= 50 || inter.height() <= 50 {
+            continue;
+        }
+        if inter.width() * 4 < win_rect.width() || inter.height() * 4 < win_rect.height() {
+            continue;
+        }
+        let fits_in_window = v.left >= win_rect.left - VIEWPORT_OVERFLOW_TOLERANCE_PX
+            && v.top >= win_rect.top - VIEWPORT_OVERFLOW_TOLERANCE_PX
+            && v.right <= win_rect.right + VIEWPORT_OVERFLOW_TOLERANCE_PX
+            && v.bottom <= win_rect.bottom + VIEWPORT_OVERFLOW_TOLERANCE_PX;
+        let area = (inter.width() as i64) * (inter.height() as i64);
+        let score = (fits_in_window, area);
+        if best.as_ref().is_none_or(|(best_score, _)| score > *best_score) {
+            best = Some((score, v));
+        }
+    }
+
+    best.map(|(_, rect)| rect)
+}
+
+fn metrics_from_viewport_rect(
+    v: RectI,
+    win_rect: RectI,
+    now_ms: u64,
+) -> BrowserChromeMetrics {
+    let raw_left = (v.left - win_rect.left).clamp(0, 600);
+    let raw_right = (win_rect.right - v.right).clamp(0, 600);
+    BrowserChromeMetrics {
+        top_px: (v.top - win_rect.top).clamp(0, 400),
+        left_px: if raw_left >= MIN_SIDEBAR_PX {
+            raw_left
+        } else {
+            0
+        },
+        right_px: if raw_right >= MIN_SIDEBAR_PX {
+            raw_right
+        } else {
+            0
+        },
+        measured_at_ms: now_ms,
+    }
+}
+
 fn measure_chromium_render_child(
     hwnd_raw: isize,
     win_rect: RectI,
     now_ms: u64,
 ) -> Option<BrowserChromeMetrics> {
     let hwnd = HWND(hwnd_raw as *mut c_void);
-    let mut child_rect = RECT::default();
-    let mut state = (false, &mut child_rect);
-    let found = unsafe {
+    let mut candidates: Vec<(RectI, bool)> = Vec::new();
+    unsafe {
         let _ = EnumChildWindows(
             hwnd,
             Some(find_chromium_render_child),
-            LPARAM(&mut state as *mut _ as isize),
+            LPARAM(&mut candidates as *mut _ as isize),
         );
-        state.0
-    };
-    if found {
-        let v = RectI::from(child_rect);
-        if v.width() > 50 && v.height() > 50 {
-            return Some(BrowserChromeMetrics {
-                top_px: (v.top - win_rect.top).clamp(0, 400),
-                left_px: (v.left - win_rect.left).clamp(0, 600),
-                right_px: (win_rect.right - v.right).clamp(0, 600),
-                measured_at_ms: now_ms,
-            });
-        }
     }
-    None
+    select_best_viewport_rect(&candidates, win_rect)
+        .map(|v| metrics_from_viewport_rect(v, win_rect, now_ms))
 }
 
 fn measure_browser_viewport_uia(
@@ -524,27 +596,33 @@ fn measure_browser_viewport_uia(
         let Ok(cond) = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &doc_var) else {
             return None;
         };
-        let Ok(doc) = root.FindFirst(TreeScope_Descendants, &cond) else {
+        let Ok(arr) = root.FindAll(TreeScope_Descendants, &cond) else {
             return None;
         };
-        let Ok(rect) = doc.CurrentBoundingRectangle() else {
-            return None;
-        };
-        let v = RectI::from(rect);
-        if v.width() > 50 && v.height() > 50 {
-            return Some(BrowserChromeMetrics {
-                top_px: (v.top - win_rect.top).clamp(0, 400),
-                left_px: (v.left - win_rect.left).clamp(0, 600),
-                right_px: (win_rect.right - v.right).clamp(0, 600),
-                measured_at_ms: now_ms,
-            });
+        let count = arr.Length().unwrap_or(0);
+        let mut candidates = Vec::with_capacity(count.max(0) as usize);
+        for i in 0..count {
+            let Ok(el) = arr.GetElement(i) else {
+                continue;
+            };
+            let is_offscreen = el
+                .CurrentIsOffscreen()
+                .map(|b| b.as_bool())
+                .unwrap_or(false);
+            if is_offscreen {
+                continue;
+            }
+            if let Ok(rect) = el.CurrentBoundingRectangle() {
+                candidates.push((RectI::from(rect), is_offscreen));
+            }
         }
+        select_best_viewport_rect(&candidates, win_rect)
+            .map(|v| metrics_from_viewport_rect(v, win_rect, now_ms))
     }
-    None
 }
 
 unsafe extern "system" fn find_chromium_render_child(hwnd: HWND, lparam: LPARAM) -> BOOL {
-    let state = &mut *(lparam.0 as *mut (bool, *mut RECT));
+    let candidates = &mut *(lparam.0 as *mut Vec<(RectI, bool)>);
     let mut buf = [0u16; 64];
     let len = GetClassNameW(hwnd, &mut buf).max(0) as usize;
     if slice_eq_ascii(&buf[..len], "Chrome_RenderWidgetHostHWND")
@@ -552,9 +630,7 @@ unsafe extern "system" fn find_chromium_render_child(hwnd: HWND, lparam: LPARAM)
     {
         let mut r = RECT::default();
         if GetWindowRect(hwnd, &mut r).is_ok() {
-            *state.1 = r;
-            state.0 = true;
-            return BOOL(0);
+            candidates.push((RectI::from(r), false));
         }
     }
     TRUE
@@ -591,4 +667,83 @@ unsafe extern "system" fn enum_popup_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let list = &mut *(lparam.0 as *mut Vec<HWND>);
     list.push(hwnd);
     TRUE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RectI {
+        RectI {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    #[test]
+    fn firefox_ignores_stale_background_tabs_and_iframes() {
+        let win_rect = rect(0, 0, 2482, 1440);
+        // Exact captured Firefox Document rects shifted to visible screen coordinates (0, 0)
+        let candidates_with_offscreen = vec![
+            (rect(427, 51, 1572, 1164), true),  // whatsapp-web stale smaller background tab
+            (rect(427, 51, 2560, 1402), true),  // discourse stale overflowing background tab
+            (rect(427, 51, 2482, 1440), false), // active viewport
+            (rect(1935, 465, 2043, 490), false), // 108x25 iframe
+        ];
+
+        let selected = select_best_viewport_rect(&candidates_with_offscreen, win_rect)
+            .expect("should pick active viewport");
+        let m = metrics_from_viewport_rect(selected, win_rect, 100);
+        assert_eq!(m.top_px, 51);
+        assert_eq!(m.left_px, 427);
+        assert_eq!(m.right_px, 0);
+
+        // Even if all background tabs reported is_offscreen = false, active viewport still wins
+        let candidates_all_visible: Vec<(RectI, bool)> = candidates_with_offscreen
+            .into_iter()
+            .map(|(r, _)| (r, false))
+            .collect();
+        let selected2 = select_best_viewport_rect(&candidates_all_visible, win_rect)
+            .expect("should pick active viewport even when offscreen flags are false");
+        let m2 = metrics_from_viewport_rect(selected2, win_rect, 100);
+        assert_eq!(m2.top_px, 51);
+        assert_eq!(m2.left_px, 427);
+        assert_eq!(m2.right_px, 0);
+    }
+
+    #[test]
+    fn detects_genuine_left_and_right_sidebars() {
+        let win_rect = rect(0, 0, 2482, 1440);
+        let candidates = vec![
+            (rect(427, 51, 2162, 1440), false),  // active viewport
+            (rect(2162, 51, 2482, 1440), false), // right sidebar document (320px wide)
+        ];
+        let selected = select_best_viewport_rect(&candidates, win_rect)
+            .expect("should pick main viewport over narrow right sidebar");
+        let m = metrics_from_viewport_rect(selected, win_rect, 200);
+        assert_eq!(m.top_px, 51);
+        assert_eq!(m.left_px, 427);
+        assert_eq!(m.right_px, 320);
+    }
+
+    #[test]
+    fn rejects_minimized_disjoint_coordinates() {
+        let win_rect = rect(0, 0, 2482, 1440);
+        let candidates = vec![(rect(-31564, -31940, -29509, -30551), false)];
+        assert!(select_best_viewport_rect(&candidates, win_rect).is_none());
+    }
+
+    #[test]
+    fn suppresses_tiny_border_offsets_but_keeps_icon_rail() {
+        let win_rect = rect(0, 0, 2482, 1440);
+        let tiny_border = metrics_from_viewport_rect(rect(4, 51, 2478, 1440), win_rect, 300);
+        assert_eq!(tiny_border.left_px, 0);
+        assert_eq!(tiny_border.right_px, 0);
+
+        let icon_rail = metrics_from_viewport_rect(rect(44, 51, 2482, 1440), win_rect, 300);
+        assert_eq!(icon_rail.left_px, 44);
+        assert_eq!(icon_rail.right_px, 0);
+    }
 }
