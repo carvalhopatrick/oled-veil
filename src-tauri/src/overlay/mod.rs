@@ -93,6 +93,7 @@ pub enum OverlayVisual {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayZOrder {
     Topmost,
+    TopmostAbove(isize),
     AboveTarget(isize),
 }
 
@@ -668,7 +669,10 @@ unsafe fn create_overlay_hwnd(rect: RectI, topmost: bool) -> Option<HWND> {
 }
 
 unsafe fn apply_overlay_spec(state: &mut ThreadState, spec: OverlaySpec) {
-    let is_topmost = matches!(spec.z_order, OverlayZOrder::Topmost);
+    let is_topmost = matches!(
+        spec.z_order,
+        OverlayZOrder::Topmost | OverlayZOrder::TopmostAbove(_)
+    );
 
     if !state.slots.contains_key(&spec.key) {
         if spec.target_alpha == 0 {
@@ -933,6 +937,28 @@ unsafe fn is_slot_z_order_correct(
             let ex = GetWindowLongW(slot_hwnd, GWL_EXSTYLE) as u32;
             (ex & WS_EX_TOPMOST.0) != 0
         }
+        OverlayZOrder::TopmostAbove(target_raw) => {
+            let ex = GetWindowLongW(slot_hwnd, GWL_EXSTYLE) as u32;
+            if (ex & WS_EX_TOPMOST.0) == 0 {
+                return false;
+            }
+            let target = HWND(target_raw as *mut c_void);
+            if !target.is_invalid()
+                && IsWindow(target).as_bool()
+                && IsWindowVisible(target).as_bool()
+            {
+                let mut cur = GetWindow(slot_hwnd, GW_HWNDPREV).unwrap_or_default();
+                let mut steps = 0usize;
+                while !cur.is_invalid() && steps < 256 {
+                    steps += 1;
+                    if cur == target {
+                        return false;
+                    }
+                    cur = GetWindow(cur, GW_HWNDPREV).unwrap_or_default();
+                }
+            }
+            true
+        }
         OverlayZOrder::AboveTarget(target_raw) => {
             let target = HWND(target_raw as *mut c_void);
             if target.is_invalid() || !IsWindow(target).as_bool() {
@@ -977,7 +1003,7 @@ unsafe fn compute_z_order_placement(
     owned_hwnds: &HashSet<isize>,
 ) -> (Option<HWND>, HWND) {
     match z_order {
-        OverlayZOrder::Topmost => (None, HWND_TOPMOST),
+        OverlayZOrder::Topmost | OverlayZOrder::TopmostAbove(_) => (None, HWND_TOPMOST),
         OverlayZOrder::AboveTarget(target_raw) => {
             let target = HWND(target_raw as *mut c_void);
             if target.is_invalid() || !IsWindow(target).as_bool() {

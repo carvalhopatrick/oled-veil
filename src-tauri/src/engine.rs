@@ -625,6 +625,7 @@ fn run_engine_loop(
                     for m in &monitors {
                         activity.wake_monitor(&m.id, now_ms, &[], false);
                     }
+                    taskbar_prot.refresh_taskbars(&monitors);
                     immediate_eval = true;
                 }
                 Win32Event::TaskbarCreated => {

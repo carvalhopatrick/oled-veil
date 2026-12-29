@@ -372,7 +372,7 @@ fn build_tray_menu(
     let restore = MenuItem::with_id(
         app,
         "restore_emergency",
-        "Restore Cursor & Icons",
+        "Restore Cursor / Icons",
         true,
         None::<&str>,
     )?;
