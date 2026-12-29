@@ -86,6 +86,7 @@
     <MonitorList
       monitors={snapshot?.monitors ?? []}
       ontoggle={toggleProtect}
+      ontoggleHdr={(id) => api.toggleMonitorHdr(id)}
       onremoveDisconnected={removeDisconnected}
     />
   </div>
@@ -121,14 +122,6 @@
           : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/10'}"
       >
         {snapshot?.manual_blackout ? 'Exit Blackout' : 'Blackout Now'}
-      </button>
-      <button
-        type="button"
-        disabled={!(snapshot?.any_hdr_supported ?? false)}
-        onclick={() => api.toggleHdr()}
-        class="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
-      >
-        Toggle HDR
       </button>
     </div>
   </div>

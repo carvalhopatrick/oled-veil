@@ -17,6 +17,17 @@
   let pickerMode = $state<'rule' | 'preset' | null>(null);
   let editingPresetIdx = $state<number | null>(null);
   let dragIdx = $state<number | null>(null);
+  let preparingIcc = $state(false);
+  let prepareError = $state<string | null>(null);
+
+  let connectedMonitors = $derived((snapshot?.monitors ?? []).filter((m) => m.connected));
+  let sdrProfiles = $derived(config.image_adjustments.profiles.filter((p) => p.mode === 'sdr'));
+  let hdrProfiles = $derived(config.image_adjustments.profiles.filter((p) => p.mode === 'hdr'));
+
+  function profileNameById(id: string | null): string | null {
+    if (!id) return null;
+    return config.image_adjustments.profiles.find((p) => p.id === id)?.name ?? null;
+  }
 
   function patch(mutator: (c: AppConfig) => void) {
     const next = structuredClone($state.snapshot(config));
@@ -38,6 +49,9 @@
         dim_percent: 0,
         desktop_icon_delay_sec: 0,
         hdr_mode: 'unchanged',
+        image_monitor_id: null,
+        sdr_image_profile_id: null,
+        hdr_image_profile_id: null,
       });
       editingPresetIdx = c.presets.length - 1;
     });
@@ -71,6 +85,25 @@
   let editingPreset = $derived<AppPreset | null>(
     editingPresetIdx !== null ? (config.presets[editingPresetIdx] ?? null) : null
   );
+
+  async function closeEditorModal() {
+    if (editingPreset && (editingPreset.sdr_image_profile_id || editingPreset.hdr_image_profile_id)) {
+      preparingIcc = true;
+      prepareError = null;
+      try {
+        await api.updateConfig($state.snapshot(config));
+        await api.preparePresetIccProfiles();
+        editingPresetIdx = null;
+      } catch (err) {
+        prepareError = String(err);
+      } finally {
+        preparingIcc = false;
+      }
+    } else {
+      prepareError = null;
+      editingPresetIdx = null;
+    }
+  }
 </script>
 
 <div class="space-y-4">
@@ -84,7 +117,7 @@
   <div class="space-y-3 rounded-xl border border-white/7 bg-[#151820] p-4">
     <div class="flex items-center justify-between">
       <div>
-        <h2 class="text-sm font-medium text-zinc-200">Per-App Presets</h2>
+        <h2 class="text-sm font-medium text-zinc-200">Per-App Presets (Beta)</h2>
         <p class="text-xs text-zinc-500">Top matching enabled preset wins (drag rows to reorder priority)</p>
       </div>
       <button
@@ -131,6 +164,16 @@
                     HDR: {p.hdr_mode.toUpperCase()}
                   </span>
                 {/if}
+                {#if profileNameById(p.sdr_image_profile_id)}
+                  <span class="rounded bg-[#14B8A6]/15 px-1.5 py-0.5 text-[10px] text-[#2DD4BF]">
+                    SDR ICC: {profileNameById(p.sdr_image_profile_id)}
+                  </span>
+                {/if}
+                {#if profileNameById(p.hdr_image_profile_id)}
+                  <span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                    HDR ICC: {profileNameById(p.hdr_image_profile_id)}
+                  </span>
+                {/if}
               </div>
             </div>
 
@@ -146,7 +189,10 @@
               </button>
               <button
                 type="button"
-                onclick={() => (editingPresetIdx = idx)}
+                onclick={() => {
+                  prepareError = null;
+                  editingPresetIdx = idx;
+                }}
                 class="rounded border border-white/10 bg-white/5 px-2 py-1 text-xs text-zinc-200 hover:bg-white/10"
               >
                 Edit
@@ -261,13 +307,14 @@
 {#if editingPreset && editingPresetIdx !== null}
   {@const idx = editingPresetIdx}
   <div class="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
-    <div class="w-full max-w-lg space-y-4 rounded-xl border border-white/10 bg-[#151820] p-5 shadow-2xl">
+    <div class="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-xl border border-white/10 bg-[#151820] p-5 shadow-2xl">
       <div class="flex items-center justify-between border-b border-white/7 pb-3">
         <h3 class="text-sm font-semibold text-zinc-100">Edit Preset</h3>
         <button
           type="button"
-          onclick={() => (editingPresetIdx = null)}
-          class="text-zinc-400 hover:text-zinc-200"
+          disabled={preparingIcc}
+          onclick={closeEditorModal}
+          class="text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
         >
           ×
         </button>
@@ -407,13 +454,96 @@
         </div>
       </div>
 
-      <div class="flex justify-end border-t border-white/7 pt-3">
+      <div class="space-y-2.5 border-t border-white/7 pt-3">
+        <div class="text-xs font-medium text-zinc-300">Image Adjustments</div>
+        <label class="block space-y-1 text-xs text-zinc-400">
+          <span>Target Monitor</span>
+          <select
+            value={editingPreset.image_monitor_id ?? ''}
+            onchange={(e) =>
+              patch((c) => {
+                const v = (e.currentTarget as HTMLSelectElement).value;
+                c.presets[idx].image_monitor_id = v === '' ? null : v;
+              })}
+            class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2.5 py-1.5 text-zinc-100"
+          >
+            <option value="">All Protected Monitors</option>
+            {#each connectedMonitors as m}
+              <option value={m.id}>{m.friendly_name}</option>
+            {/each}
+          </select>
+        </label>
+
+        <div class="grid grid-cols-2 gap-3 text-xs">
+          <label class="space-y-1 text-zinc-400">
+            <span>SDR Image Profile</span>
+            <select
+              value={editingPreset.sdr_image_profile_id ?? ''}
+              onchange={(e) =>
+                patch((c) => {
+                  const v = (e.currentTarget as HTMLSelectElement).value;
+                  c.presets[idx].sdr_image_profile_id = v === '' ? null : v;
+                })}
+              class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2.5 py-1.5 text-zinc-100"
+            >
+              <option value="">Unchanged</option>
+              {#each sdrProfiles as prof}
+                <option value={prof.id}>{prof.name}</option>
+              {/each}
+            </select>
+          </label>
+          <label class="space-y-1 text-zinc-400">
+            <span>HDR Image Profile</span>
+            <select
+              value={editingPreset.hdr_image_profile_id ?? ''}
+              onchange={(e) =>
+                patch((c) => {
+                  const v = (e.currentTarget as HTMLSelectElement).value;
+                  c.presets[idx].hdr_image_profile_id = v === '' ? null : v;
+                })}
+              class="w-full rounded border border-white/10 bg-[#0B0C0F] px-2.5 py-1.5 text-zinc-100"
+            >
+              <option value="">Unchanged</option>
+              {#each hdrProfiles as prof}
+                <option value={prof.id}>{prof.name}</option>
+              {/each}
+            </select>
+          </label>
+        </div>
+
+        {#if sdrProfiles.length === 0 && hdrProfiles.length === 0}
+          <p class="text-[11px] text-zinc-500">
+            Save profiles in the Image Adjustments tab to assign them here.
+          </p>
+        {/if}
+
+        {#if prepareError}
+          <div class="rounded border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-200">
+            {prepareError}
+          </div>
+        {/if}
+      </div>
+
+      <div class="flex items-center justify-end gap-2 border-t border-white/7 pt-3">
+        {#if prepareError}
+          <button
+            type="button"
+            onclick={() => {
+              prepareError = null;
+              editingPresetIdx = null;
+            }}
+            class="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/10"
+          >
+            Close Anyway
+          </button>
+        {/if}
         <button
           type="button"
-          onclick={() => (editingPresetIdx = null)}
-          class="rounded-lg bg-[#14B8A6] px-4 py-1.5 text-xs font-semibold text-black hover:bg-[#2DD4BF]"
+          disabled={preparingIcc}
+          onclick={closeEditorModal}
+          class="rounded-lg bg-[#14B8A6] px-4 py-1.5 text-xs font-semibold text-black hover:bg-[#2DD4BF] disabled:opacity-50"
         >
-          Done
+          {preparingIcc ? 'Preparing…' : 'Done'}
         </button>
       </div>
     </div>

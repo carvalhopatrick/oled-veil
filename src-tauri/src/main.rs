@@ -152,6 +152,7 @@ fn main() {
             ipc::action_manual_dim,
             ipc::action_manual_blackout,
             ipc::action_toggle_hdr,
+            ipc::action_toggle_monitor_hdr,
             ipc::action_pin_preset,
             ipc::action_mark_pixel_refreshed,
             ipc::action_test_auto_dim,
@@ -172,6 +173,7 @@ fn main() {
             ipc::apply_image_profile,
             ipc::restore_image_profile,
             ipc::export_image_profile,
+            ipc::prepare_preset_icc_profiles,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

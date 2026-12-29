@@ -1,15 +1,16 @@
 <script lang="ts">
-  import { api, type AppConfig, type HotkeysConfig } from '../api/veil';
+  import { api, type AppConfig, type HotkeysConfig, type LiveSnapshot } from '../api/veil';
   import HotkeyRecorder from '../components/HotkeyRecorder.svelte';
   import SectionHeader from '../components/SectionHeader.svelte';
   import Toggle from '../components/Toggle.svelte';
 
   interface Props {
     config: AppConfig;
+    snapshot: LiveSnapshot | null;
     onchange: (cfg: AppConfig) => void;
     onreset: () => void;
   }
-  let { config, onchange, onreset }: Props = $props();
+  let { config, snapshot, onchange, onreset }: Props = $props();
 
   function patch(mutator: (c: AppConfig) => void) {
     const next = structuredClone($state.snapshot(config));
@@ -17,17 +18,25 @@
     onchange(next);
   }
 
-  const hotkeyRows: { key: keyof HotkeysConfig; label: string }[] = [
+  type StringHotkeyKey = Exclude<keyof HotkeysConfig, 'toggle_monitor_hdr_id'>;
+
+  const hotkeyRows: { key: StringHotkeyKey; label: string }[] = [
     { key: 'open_settings', label: 'Open Settings' },
     { key: 'toggle_manual_dim', label: 'Toggle Manual Dim' },
     { key: 'toggle_manual_blackout', label: 'Toggle Manual Blackout' },
     { key: 'toggle_pause', label: 'Pause / Resume Protection' },
     { key: 'peek_undim', label: 'Peek (Temporarily Clear Dim)' },
-    { key: 'toggle_hdr', label: 'Toggle HDR' },
+    { key: 'toggle_hdr', label: 'Toggle HDR (Protected Monitors)' },
     { key: 'toggle_browser_dim', label: 'Toggle Browser Dimming' },
     { key: 'toggle_taskbar_dim', label: 'Toggle Taskbar Dimming' },
     { key: 'emergency_restore_cursor', label: 'Emergency Restore Cursor & Icons' },
   ];
+
+  let connectedMonitors = $derived((snapshot?.monitors ?? []).filter((m) => m.connected));
+  let selectedHdrMonitorMissing = $derived.by(() => {
+    const id = config.hotkeys.toggle_monitor_hdr_id;
+    return Boolean(id && !connectedMonitors.some((m) => m.id === id));
+  });
 
   let openSettingsEmpty = $derived(config.hotkeys.open_settings.trim() === '');
   let confirmResetAll = $state(false);
@@ -58,6 +67,43 @@
               })}
           />
         </div>
+        {#if row.key === 'toggle_hdr'}
+          <div class="flex flex-wrap items-center justify-between gap-2 py-2.5">
+            <span class="text-sm text-zinc-200">Toggle HDR (Specific Monitor)</span>
+            <div class="flex flex-wrap items-center gap-2">
+              <select
+                value={config.hotkeys.toggle_monitor_hdr_id ?? ''}
+                onchange={(e) => {
+                  const v = (e.currentTarget as HTMLSelectElement).value;
+                  patch((c) => {
+                    c.hotkeys.toggle_monitor_hdr_id = v === '' ? null : v;
+                  });
+                }}
+                class="max-w-52 rounded-lg border border-white/10 bg-[#0B0C0F] px-2.5 py-1 text-xs text-zinc-100 outline-none focus:border-[#14B8A6]"
+              >
+                <option value="">Select monitor…</option>
+                {#each connectedMonitors as m}
+                  <option value={m.id}>
+                    {m.friendly_name}{m.hdr_supported ? '' : ' (No HDR)'}
+                  </option>
+                {/each}
+                {#if selectedHdrMonitorMissing && config.hotkeys.toggle_monitor_hdr_id}
+                  {@const savedId = config.hotkeys.toggle_monitor_hdr_id}
+                  <option value={savedId}>
+                    {config.monitors.known_names[savedId] ?? savedId} (Disconnected)
+                  </option>
+                {/if}
+              </select>
+              <HotkeyRecorder
+                value={config.hotkeys.toggle_monitor_hdr}
+                onchange={(chord) =>
+                  patch((c) => {
+                    c.hotkeys.toggle_monitor_hdr = chord;
+                  })}
+              />
+            </div>
+          </div>
+        {/if}
       {/each}
     </div>
   </div>

@@ -5,8 +5,8 @@ use crate::config::{
 use crate::context::{list_running_apps, RunningAppInfo};
 use crate::engine::{EngineCmd, LiveSnapshot, SharedAppState};
 use crate::features::icc::{
-    apply_profile_to_monitor, generate_profile_bytes_for_monitor, probe_monitor_color_info,
-    restore_monitor_profile, MonitorColorInfo,
+    apply_profile_to_monitor, generate_profile_bytes_for_monitor, prepare_preset_icc_profiles as prepare_preset_iccs_impl,
+    probe_monitor_color_info, restore_monitor_profile, MonitorColorInfo,
 };
 use crossbeam_channel::Sender;
 use std::path::PathBuf;
@@ -148,6 +148,11 @@ pub fn action_manual_blackout(enable: bool, state: State<'_, IpcState>) {
 #[tauri::command]
 pub fn action_toggle_hdr(state: State<'_, IpcState>) {
     let _ = state.engine_tx.send(EngineCmd::ToggleHdr);
+}
+
+#[tauri::command]
+pub fn action_toggle_monitor_hdr(monitor_id: String, state: State<'_, IpcState>) {
+    let _ = state.engine_tx.send(EngineCmd::ToggleMonitorHdr(monitor_id));
 }
 
 #[tauri::command]
@@ -492,6 +497,19 @@ pub async fn export_image_profile(
         let bytes = generate_profile_bytes_for_monitor(&mon, &profile, backup.as_ref());
         std::fs::write(&path, &bytes).map_err(|e| format!("Failed to write ICC profile: {e}"))?;
         Ok(Some(path.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn prepare_preset_icc_profiles(state: State<'_, IpcState>) -> Result<usize, String> {
+    let cfg = state.shared.config.read().clone();
+    let mons = state.shared.monitors.read().clone();
+    let backups = state.shared.runtime_state.read().icc_backups.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        prepare_preset_iccs_impl(&cfg, &mons, &backups).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?

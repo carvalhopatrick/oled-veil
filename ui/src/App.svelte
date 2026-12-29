@@ -155,6 +155,7 @@
         {:else if activeSection === 'hotkeys_system'}
           <HotkeysSystemPage
             {config}
+            {snapshot}
             onchange={handleConfigChange}
             onreset={() => api.resetSection('hotkeys_system')}
           />

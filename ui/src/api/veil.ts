@@ -136,6 +136,9 @@ export interface AppPreset {
   dim_percent: number;
   desktop_icon_delay_sec: number;
   hdr_mode: 'unchanged' | 'on' | 'off';
+  image_monitor_id: string | null;
+  sdr_image_profile_id: string | null;
+  hdr_image_profile_id: string | null;
 }
 
 export interface HotkeysConfig {
@@ -148,6 +151,8 @@ export interface HotkeysConfig {
   toggle_browser_dim: string;
   toggle_taskbar_dim: string;
   emergency_restore_cursor: string;
+  toggle_monitor_hdr: string;
+  toggle_monitor_hdr_id: string | null;
 }
 
 export interface SystemConfig {
@@ -281,6 +286,8 @@ export const api = {
   manualDim: (enable: boolean) => invoke<void>('action_manual_dim', { enable }),
   manualBlackout: (enable: boolean) => invoke<void>('action_manual_blackout', { enable }),
   toggleHdr: () => invoke<void>('action_toggle_hdr'),
+  toggleMonitorHdr: (monitorId: string) =>
+    invoke<void>('action_toggle_monitor_hdr', { monitorId }),
   pinPreset: (presetId: string | null) => invoke<void>('action_pin_preset', { presetId }),
   markPixelRefreshed: () => invoke<void>('action_mark_pixel_refreshed'),
   testAutoDim: () => invoke<void>('action_test_auto_dim'),
@@ -308,6 +315,7 @@ export const api = {
     invoke<MonitorColorInfo>('restore_image_profile', { monitorId, mode }),
   exportImageProfile: (monitorId: string, profile: ImageAdjustmentProfile) =>
     invoke<string | null>('export_image_profile', { monitorId, profile }),
+  preparePresetIccProfiles: () => invoke<number>('prepare_preset_icc_profiles'),
   onStatusTick: (cb: (snap: LiveSnapshot) => void): Promise<UnlistenFn> =>
     listen<LiveSnapshot>('veil://status-tick', (e) => cb(e.payload)),
   onConfigChanged: (cb: () => void): Promise<UnlistenFn> =>

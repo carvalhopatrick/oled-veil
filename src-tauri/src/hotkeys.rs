@@ -18,6 +18,7 @@ pub enum HotkeyAction {
     ToggleBrowserDim = 7,
     ToggleTaskbarDim = 8,
     EmergencyRestoreCursor = 9,
+    ToggleMonitorHdr = 10,
 }
 
 impl HotkeyAction {
@@ -32,6 +33,7 @@ impl HotkeyAction {
             7 => Some(Self::ToggleBrowserDim),
             8 => Some(Self::ToggleTaskbarDim),
             9 => Some(Self::EmergencyRestoreCursor),
+            10 => Some(Self::ToggleMonitorHdr),
             _ => None,
         }
     }
@@ -61,6 +63,10 @@ impl HotkeyBindings {
                 (
                     HotkeyAction::EmergencyRestoreCursor,
                     cfg.emergency_restore_cursor.clone(),
+                ),
+                (
+                    HotkeyAction::ToggleMonitorHdr,
+                    cfg.toggle_monitor_hdr.clone(),
                 ),
             ],
             registered_ids: HashSet::new(),

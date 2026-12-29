@@ -465,6 +465,9 @@ pub struct AppPreset {
     pub dim_percent: u8,
     pub desktop_icon_delay_sec: u32,
     pub hdr_mode: PresetHdrMode,
+    pub image_monitor_id: Option<String>,
+    pub sdr_image_profile_id: Option<String>,
+    pub hdr_image_profile_id: Option<String>,
 }
 
 impl Default for AppPreset {
@@ -481,6 +484,9 @@ impl Default for AppPreset {
             dim_percent: 0,
             desktop_icon_delay_sec: 0,
             hdr_mode: PresetHdrMode::Unchanged,
+            image_monitor_id: None,
+            sdr_image_profile_id: None,
+            hdr_image_profile_id: None,
         }
     }
 }
@@ -497,6 +503,8 @@ pub struct HotkeysConfig {
     pub toggle_browser_dim: String,
     pub toggle_taskbar_dim: String,
     pub emergency_restore_cursor: String,
+    pub toggle_monitor_hdr: String,
+    pub toggle_monitor_hdr_id: Option<String>,
 }
 
 impl Default for HotkeysConfig {
@@ -511,6 +519,8 @@ impl Default for HotkeysConfig {
             toggle_browser_dim: String::new(),
             toggle_taskbar_dim: String::new(),
             emergency_restore_cursor: "Ctrl+Alt+C".to_string(),
+            toggle_monitor_hdr: String::new(),
+            toggle_monitor_hdr_id: None,
         }
     }
 }
@@ -634,10 +644,37 @@ impl AppConfig {
             }
         }
 
+        // Prune/normalize preset image profile references after normalizing image_adjustments.profiles
+        for preset in &mut self.presets {
+            preset.image_monitor_id = preset
+                .image_monitor_id
+                .take()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            preset.sdr_image_profile_id = preset.sdr_image_profile_id.take().filter(|id| {
+                self.image_adjustments
+                    .profiles
+                    .iter()
+                    .any(|p| &p.id == id && p.mode == ImageProfileMode::Sdr)
+            });
+            preset.hdr_image_profile_id = preset.hdr_image_profile_id.take().filter(|id| {
+                self.image_adjustments
+                    .profiles
+                    .iter()
+                    .any(|p| &p.id == id && p.mode == ImageProfileMode::Hdr)
+            });
+        }
+
         // Safety guard: hide_tray_icon is only allowed when open_settings hotkey is non-empty.
         if self.hotkeys.open_settings.trim().is_empty() {
             self.system.hide_tray_icon = false;
         }
+        self.hotkeys.toggle_monitor_hdr_id = self
+            .hotkeys
+            .toggle_monitor_hdr_id
+            .take()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
     }
 
     /// Resets a named UI section back to defaults while preserving other sections.
@@ -799,6 +836,17 @@ pub struct DirtyHdrEntry {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
+pub struct DirtyPresetIccEntry {
+    pub monitor_id: String,
+    pub mode: ImageProfileMode,
+    pub preset_installed_filename: String,
+    pub restore_windows_profile: Option<String>,
+    pub restore_oled_veil_profile_id: Option<String>,
+    pub restore_oled_veil_active: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct RuntimeState {
     pub active_ms_since_pixel_refresh: u64,
     pub last_pixel_refresh_utc: String,
@@ -807,6 +855,7 @@ pub struct RuntimeState {
     pub dirty_desktop_icons_hidden: bool,
     pub dirty_taskbar_hwnds: Vec<isize>,
     pub dirty_hdr_restore: Vec<DirtyHdrEntry>,
+    pub dirty_icc_restore: Vec<DirtyPresetIccEntry>,
     pub icc_backups: BTreeMap<String, MonitorIccBackup>,
     pub settings_window_width: Option<u32>,
     pub settings_window_height: Option<u32>,
@@ -819,6 +868,7 @@ impl RuntimeState {
             || self.dirty_desktop_icons_hidden
             || !self.dirty_taskbar_hwnds.is_empty()
             || !self.dirty_hdr_restore.is_empty()
+            || !self.dirty_icc_restore.is_empty()
     }
 
     pub fn clear_dirty_flags(&mut self) {
@@ -826,6 +876,7 @@ impl RuntimeState {
         self.dirty_desktop_icons_hidden = false;
         self.dirty_taskbar_hwnds.clear();
         self.dirty_hdr_restore.clear();
+        self.dirty_icc_restore.clear();
     }
 }
 
@@ -1086,5 +1137,72 @@ protected_ids = ["MON_1"]
         assert_eq!(p1.shadow_lift, -5);
         assert_eq!(p1.min_nits_override, Some(0.0));
         assert_eq!(p1.max_nits_override, Some(10000.0));
+    }
+
+    #[test]
+    fn preset_image_profiles_prune_orphans_and_dirty_icc_flags_work() {
+        let legacy_preset_toml = r#"
+schema_version = 1
+[[presets]]
+id = "p1"
+name = "Legacy"
+exes = ["game.exe"]
+"#;
+        let parsed: AppConfig = toml::from_str(legacy_preset_toml).unwrap();
+        assert_eq!(parsed.presets[0].image_monitor_id, None);
+        assert_eq!(parsed.presets[0].sdr_image_profile_id, None);
+        assert_eq!(parsed.presets[0].hdr_image_profile_id, None);
+
+        let mut cfg = AppConfig::default();
+        cfg.image_adjustments.profiles.push(ImageAdjustmentProfile {
+            id: "sdr-1".to_string(),
+            name: "SDR".to_string(),
+            mode: ImageProfileMode::Sdr,
+            ..Default::default()
+        });
+        cfg.image_adjustments.profiles.push(ImageAdjustmentProfile {
+            id: "hdr-1".to_string(),
+            name: "HDR".to_string(),
+            mode: ImageProfileMode::Hdr,
+            ..Default::default()
+        });
+        cfg.presets.push(AppPreset {
+            id: "p1".to_string(),
+            name: "Game".to_string(),
+            image_monitor_id: Some("   ".to_string()),
+            sdr_image_profile_id: Some("sdr-1".to_string()),
+            hdr_image_profile_id: Some("sdr-1".to_string()), // wrong mode -> should prune
+            ..Default::default()
+        });
+        cfg.presets.push(AppPreset {
+            id: "p2".to_string(),
+            name: "Movie".to_string(),
+            image_monitor_id: Some("MON_1".to_string()),
+            sdr_image_profile_id: Some("missing".to_string()), // missing -> should prune
+            hdr_image_profile_id: Some("hdr-1".to_string()),
+            ..Default::default()
+        });
+        cfg.validate_and_normalize();
+
+        assert_eq!(cfg.presets[0].image_monitor_id, None);
+        assert_eq!(cfg.presets[0].sdr_image_profile_id.as_deref(), Some("sdr-1"));
+        assert_eq!(cfg.presets[0].hdr_image_profile_id, None);
+
+        assert_eq!(cfg.presets[1].image_monitor_id.as_deref(), Some("MON_1"));
+        assert_eq!(cfg.presets[1].sdr_image_profile_id, None);
+        assert_eq!(cfg.presets[1].hdr_image_profile_id.as_deref(), Some("hdr-1"));
+
+        let mut st = RuntimeState::default();
+        assert!(!st.has_dirty_flags());
+        st.dirty_icc_restore.push(DirtyPresetIccEntry {
+            monitor_id: "MON_1".to_string(),
+            mode: ImageProfileMode::Sdr,
+            preset_installed_filename: "OledVeil_p_1234_sdr_abcd.icm".to_string(),
+            ..Default::default()
+        });
+        assert!(st.has_dirty_flags());
+        st.clear_dirty_flags();
+        assert!(!st.has_dirty_flags());
+        assert!(st.dirty_icc_restore.is_empty());
     }
 }

@@ -5,9 +5,10 @@
   interface Props {
     monitors: MonitorLiveStatus[];
     ontoggle: (id: string, protect: boolean) => void;
+    ontoggleHdr: (id: string) => void;
     onremoveDisconnected: (id: string) => void;
   }
-  let { monitors, ontoggle, onremoveDisconnected }: Props = $props();
+  let { monitors, ontoggle, ontoggleHdr, onremoveDisconnected }: Props = $props();
 
   let connected = $derived(monitors.filter((m) => m.connected));
   let disconnected = $derived(monitors.filter((m) => !m.connected));
@@ -63,6 +64,20 @@
           </div>
 
           <div class="flex items-center gap-3">
+            <button
+              type="button"
+              disabled={!m.hdr_supported}
+              onclick={() => ontoggleHdr(m.id)}
+              class="rounded-lg border px-2.5 py-1 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 {m.hdr_enabled
+                ? 'border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
+                : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10'}"
+              title={m.hdr_supported
+                ? `Toggle HDR for ${m.friendly_name}`
+                : `${m.friendly_name} does not support HDR`}
+            >
+              {m.hdr_supported ? (m.hdr_enabled ? 'HDR On' : 'HDR Off') : 'No HDR'}
+            </button>
+
             {#if m.protected}
               <span class="text-xs font-medium text-[#2DD4BF]">Protected</span>
             {/if}

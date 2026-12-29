@@ -191,6 +191,14 @@
       };
       onchange(next);
       feedback = { kind: 'ok', text: `Saved "${savedSelectedProfile.name}".` };
+      const usedByPreset = next.presets.some(
+        (p) =>
+          p.sdr_image_profile_id === savedSelectedProfile.id ||
+          p.hdr_image_profile_id === savedSelectedProfile.id,
+      );
+      if (usedByPreset) {
+        setTimeout(() => api.preparePresetIccProfiles().catch(() => {}), 150);
+      }
     }
   }
 
@@ -241,6 +249,10 @@
     for (const monCfg of Object.values(next.image_adjustments.per_monitor)) {
       if (monCfg.applied_sdr_profile_id === deletedId) monCfg.applied_sdr_profile_id = null;
       if (monCfg.applied_hdr_profile_id === deletedId) monCfg.applied_hdr_profile_id = null;
+    }
+    for (const preset of next.presets) {
+      if (preset.sdr_image_profile_id === deletedId) preset.sdr_image_profile_id = null;
+      if (preset.hdr_image_profile_id === deletedId) preset.hdr_image_profile_id = null;
     }
     onchange(next);
     inlinePrompt = null;

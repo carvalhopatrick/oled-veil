@@ -1,4 +1,7 @@
-use crate::config::{ImageAdjustmentProfile, ImageProfileMode, MonitorIccBackup};
+use crate::config::{
+    AppConfig, DirtyPresetIccEntry, ImageAdjustmentProfile, ImageProfileMode, MonitorIccBackup,
+    MonitorImageSettings,
+};
 use crate::features::icc::curve::{sample_lut, CurveParams};
 use crate::features::icc::icc_file::{
     build_icc_profile, extract_metadata_from_icc, DisplayColorimetry, IccTagKind,
@@ -7,6 +10,7 @@ use crate::monitors::MonitorInfo;
 use anyhow::{anyhow, Result};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use windows::core::{w, Interface, HSTRING, PCWSTR, PWSTR};
@@ -66,6 +70,9 @@ pub enum IccElevationJob {
         adapter_high: i32,
         source_id: u32,
         is_hdr: bool,
+    },
+    BatchInstall {
+        temp_icm_paths: Vec<PathBuf>,
     },
 }
 
@@ -292,13 +299,28 @@ pub fn probe_monitor_color_info(
     (info, resolved_col)
 }
 
-fn fnv1a_32(s: &str) -> u32 {
+fn fnv1a_32_bytes(bytes: &[u8]) -> u32 {
     let mut h = 0x811c_9dc5u32;
-    for b in s.as_bytes() {
+    for b in bytes {
         h ^= *b as u32;
         h = h.wrapping_mul(0x0100_0193);
     }
     h
+}
+
+fn fnv1a_32(s: &str) -> u32 {
+    fnv1a_32_bytes(s.as_bytes())
+}
+
+pub fn preset_cache_filename(monitor_id: &str, mode: ImageProfileMode, icm_bytes: &[u8]) -> String {
+    let mon_hash = fnv1a_32(monitor_id);
+    let bytes_hash = fnv1a_32_bytes(icm_bytes);
+    let mode_str = if mode == ImageProfileMode::Hdr {
+        "hdr"
+    } else {
+        "sdr"
+    };
+    format!("OledVeil_p_{mon_hash:08x}_{mode_str}_{bytes_hash:08x}.icm")
 }
 
 #[derive(Debug)]
@@ -348,9 +370,62 @@ fn execute_install_or_uninstall_only(job: &IccElevationJob) -> std::result::Resu
                     }
                 }
             }
+            IccElevationJob::BatchInstall { temp_icm_paths } => {
+                for p in temp_icm_paths {
+                    let path_h = HSTRING::from(p.to_string_lossy().as_ref());
+                    if !InstallColorProfileW(PCWSTR::null(), &path_h).as_bool() {
+                        if last_win32_is_access_denied() {
+                            return Err(JobExecError::AccessDenied);
+                        }
+                        let err = GetLastError();
+                        return Err(JobExecError::Other(anyhow!(
+                            "InstallColorProfileW failed (Win32 error {})",
+                            err.0
+                        )));
+                    }
+                }
+            }
         }
     }
     Ok(())
+}
+
+unsafe fn associate_profile_current_user(
+    luid: LUID,
+    source_id: u32,
+    filename: &str,
+    is_hdr: bool,
+) -> Result<()> {
+    let scope = query_user_scope(luid, source_id);
+    let subtypes: &[windows::Win32::UI::ColorSystem::COLORPROFILESUBTYPE] = if is_hdr {
+        &[CPST_EXTENDED_DISPLAY_COLOR_MODE]
+    } else {
+        &[CPST_STANDARD_DISPLAY_COLOR_MODE, CPST_NONE]
+    };
+    let name_h = HSTRING::from(filename);
+    ColorProfileAddDisplayAssociation(scope, &name_h, luid, source_id, true, is_hdr)
+        .map_err(|e| anyhow!("ColorProfileAddDisplayAssociation failed: {e}"))?;
+    for &subtype in subtypes {
+        if ColorProfileSetDisplayDefaultAssociation(
+            scope, &name_h, CPT_ICC, subtype, luid, source_id,
+        )
+        .is_ok()
+        {
+            break;
+        }
+    }
+    Ok(())
+}
+
+unsafe fn dissociate_profile_current_user(
+    luid: LUID,
+    source_id: u32,
+    filename: &str,
+    is_hdr: bool,
+) {
+    let scope = query_user_scope(luid, source_id);
+    let name_h = HSTRING::from(filename);
+    let _ = ColorProfileRemoveDisplayAssociation(scope, &name_h, luid, source_id, is_hdr);
 }
 
 fn apply_user_display_associations(job: &IccElevationJob) -> Result<()> {
@@ -369,36 +444,11 @@ fn apply_user_display_associations(job: &IccElevationJob) -> Result<()> {
                     LowPart: *adapter_low,
                     HighPart: *adapter_high,
                 };
-                let scope = query_user_scope(luid, *source_id);
-                let subtypes: &[windows::Win32::UI::ColorSystem::COLORPROFILESUBTYPE] = if *is_hdr {
-                    &[CPST_EXTENDED_DISPLAY_COLOR_MODE]
-                } else {
-                    &[CPST_STANDARD_DISPLAY_COLOR_MODE, CPST_NONE]
-                };
-                let name_h = HSTRING::from(install_filename.as_str());
-                ColorProfileAddDisplayAssociation(scope, &name_h, luid, *source_id, true, *is_hdr)
-                    .map_err(|e| anyhow!("ColorProfileAddDisplayAssociation failed: {e}"))?;
-                for &subtype in subtypes {
-                    if ColorProfileSetDisplayDefaultAssociation(
-                        scope,
-                        &name_h,
-                        CPT_ICC,
-                        subtype,
-                        luid,
-                        *source_id,
-                    )
-                    .is_ok()
-                    {
-                        break;
-                    }
-                }
+                associate_profile_current_user(luid, *source_id, install_filename, *is_hdr)?;
 
                 if let Some(old) = old_filename {
                     if !old.eq_ignore_ascii_case(install_filename) {
-                        let old_h = HSTRING::from(old.as_str());
-                        let _ = ColorProfileRemoveDisplayAssociation(
-                            scope, &old_h, luid, *source_id, *is_hdr,
-                        );
+                        dissociate_profile_current_user(luid, *source_id, old, *is_hdr);
                     }
                 }
             }
@@ -414,42 +464,17 @@ fn apply_user_display_associations(job: &IccElevationJob) -> Result<()> {
                     LowPart: *adapter_low,
                     HighPart: *adapter_high,
                 };
-                let scope = query_user_scope(luid, *source_id);
-                let subtypes: &[windows::Win32::UI::ColorSystem::COLORPROFILESUBTYPE] = if *is_hdr {
-                    &[CPST_EXTENDED_DISPLAY_COLOR_MODE]
-                } else {
-                    &[CPST_STANDARD_DISPLAY_COLOR_MODE, CPST_NONE]
-                };
                 if let Some(old) = old_filename {
-                    let old_h = HSTRING::from(old.as_str());
-                    let _ = ColorProfileRemoveDisplayAssociation(
-                        scope, &old_h, luid, *source_id, *is_hdr,
-                    );
+                    dissociate_profile_current_user(luid, *source_id, old, *is_hdr);
                 }
                 if let Some(prev) = restore_filename {
                     let prev_path = color_directory().join(prev);
                     if prev_path.exists() {
-                        let prev_h = HSTRING::from(prev.as_str());
-                        let _ = ColorProfileAddDisplayAssociation(
-                            scope, &prev_h, luid, *source_id, true, *is_hdr,
-                        );
-                        for &subtype in subtypes {
-                            if ColorProfileSetDisplayDefaultAssociation(
-                                scope,
-                                &prev_h,
-                                CPT_ICC,
-                                subtype,
-                                luid,
-                                *source_id,
-                            )
-                            .is_ok()
-                            {
-                                break;
-                            }
-                        }
+                        let _ = associate_profile_current_user(luid, *source_id, prev, *is_hdr);
                     }
                 }
             }
+            IccElevationJob::BatchInstall { .. } => {}
         }
     }
     Ok(())
@@ -765,6 +790,209 @@ pub fn restore_monitor_profile(
     Ok(updated_info)
 }
 
+/// Pre-installs any missing cached preset `.icm` files into Windows' color directory in one batch
+/// (so subsequent preset switches happen silently with zero UAC prompts).
+pub fn prepare_preset_icc_profiles(
+    cfg: &AppConfig,
+    monitors: &[MonitorInfo],
+    backups: &BTreeMap<String, MonitorIccBackup>,
+) -> Result<usize> {
+    let _guard = op_lock().lock();
+    let col_dir = color_directory();
+    let protected_set: HashSet<&str> = cfg
+        .monitors
+        .protected_ids
+        .iter()
+        .map(String::as_str)
+        .collect();
+
+    let mut queued_names = HashSet::new();
+    let mut temp_paths: Vec<PathBuf> = Vec::new();
+
+    for preset in &cfg.presets {
+        if preset.sdr_image_profile_id.is_none() && preset.hdr_image_profile_id.is_none() {
+            continue;
+        }
+        let target_mons: Vec<&MonitorInfo> = match preset.image_monitor_id.as_deref() {
+            Some(id) => monitors.iter().filter(|m| m.id == id).collect(),
+            None => monitors
+                .iter()
+                .filter(|m| protected_set.contains(m.id.as_str()))
+                .collect(),
+        };
+
+        for mon in target_mons {
+            for pid in [
+                preset.sdr_image_profile_id.as_deref(),
+                preset.hdr_image_profile_id.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let Some(prof) = cfg
+                    .image_adjustments
+                    .profiles
+                    .iter()
+                    .find(|p| p.id == pid)
+                else {
+                    continue;
+                };
+                let icm_bytes =
+                    generate_profile_bytes_for_monitor(mon, prof, backups.get(&mon.id));
+                let filename = preset_cache_filename(&mon.id, prof.mode, &icm_bytes);
+                if col_dir.join(&filename).exists() || !queued_names.insert(filename.clone()) {
+                    continue;
+                }
+                let temp_path = std::env::temp_dir().join(&filename);
+                std::fs::write(&temp_path, &icm_bytes)?;
+                temp_paths.push(temp_path);
+            }
+        }
+    }
+
+    let count = temp_paths.len();
+    if count == 0 {
+        return Ok(0);
+    }
+
+    let res = run_with_elevation_fallback(&IccElevationJob::BatchInstall {
+        temp_icm_paths: temp_paths.clone(),
+    });
+    for p in &temp_paths {
+        let _ = std::fs::remove_file(p);
+    }
+    res?;
+    Ok(count)
+}
+
+/// Applies a preset's ICC profile to `mon` (zero UAC if pre-installed) and returns a
+/// `DirtyPresetIccEntry` for clean restoration on preset exit or crash recovery.
+pub fn apply_preset_icc_profile(
+    mon: &MonitorInfo,
+    profile: &ImageAdjustmentProfile,
+    backup: Option<&MonitorIccBackup>,
+    existing_mon_cfg: Option<&MonitorImageSettings>,
+) -> Result<DirtyPresetIccEntry> {
+    let _guard = op_lock().lock();
+    let is_hdr = profile.mode == ImageProfileMode::Hdr;
+    let (probed, colorimetry) = probe_monitor_color_info(mon, backup);
+
+    let (restore_windows_profile, restore_oled_veil_profile_id, restore_oled_veil_active) =
+        if is_hdr {
+            (
+                probed.current_hdr_profile,
+                existing_mon_cfg.and_then(|s| s.applied_hdr_profile_id.clone()),
+                existing_mon_cfg.is_some_and(|s| s.applied_hdr_active),
+            )
+        } else {
+            (
+                probed.current_sdr_profile,
+                existing_mon_cfg.and_then(|s| s.applied_sdr_profile_id.clone()),
+                existing_mon_cfg.is_some_and(|s| s.applied_sdr_active),
+            )
+        };
+
+    let icm_bytes = build_profile_bytes_with_colorimetry(mon, profile, colorimetry);
+    let filename = preset_cache_filename(&mon.id, profile.mode, &icm_bytes);
+
+    if !color_directory().join(&filename).exists() {
+        let temp_path = std::env::temp_dir().join(&filename);
+        std::fs::write(&temp_path, &icm_bytes)?;
+        let res = run_with_elevation_fallback(&IccElevationJob::BatchInstall {
+            temp_icm_paths: vec![temp_path.clone()],
+        });
+        let _ = std::fs::remove_file(&temp_path);
+        res?;
+    }
+
+    let luid = LUID {
+        LowPart: mon.adapter_id_low,
+        HighPart: mon.adapter_id_high,
+    };
+    unsafe {
+        associate_profile_current_user(luid, mon.source_id, &filename, is_hdr)?;
+    }
+
+    if !is_hdr && !mon.hdr_enabled {
+        sync_preset_sdr_gamma_ramp(mon, profile);
+    }
+
+    Ok(DirtyPresetIccEntry {
+        monitor_id: mon.id.clone(),
+        mode: profile.mode,
+        preset_installed_filename: filename,
+        restore_windows_profile,
+        restore_oled_veil_profile_id,
+        restore_oled_veil_active,
+    })
+}
+
+/// Silently reverts a preset-applied ICC profile (never deletes the cached `.icm` so zero UAC).
+pub fn revert_preset_icc_entry(
+    mon: &MonitorInfo,
+    entry: &DirtyPresetIccEntry,
+    restore_profile_if_sdr: Option<&ImageAdjustmentProfile>,
+) {
+    let _guard = op_lock().lock();
+    let is_hdr = entry.mode == ImageProfileMode::Hdr;
+    let luid = LUID {
+        LowPart: mon.adapter_id_low,
+        HighPart: mon.adapter_id_high,
+    };
+
+    unsafe {
+        dissociate_profile_current_user(
+            luid,
+            mon.source_id,
+            &entry.preset_installed_filename,
+            is_hdr,
+        );
+        if let Some(ref prev) = entry.restore_windows_profile {
+            if !prev.eq_ignore_ascii_case(&entry.preset_installed_filename)
+                && color_directory().join(prev).exists()
+            {
+                let _ = associate_profile_current_user(luid, mon.source_id, prev, is_hdr);
+            }
+        }
+    }
+
+    if !is_hdr && !mon.hdr_enabled {
+        if entry.restore_oled_veil_active && !mon.acm_enabled {
+            if let Some(prof) = restore_profile_if_sdr {
+                let curve_params = CurveParams {
+                    mode: prof.mode,
+                    hdr_s_curve: prof.hdr_s_curve,
+                    midtone_boost: prof.midtone_boost,
+                    shadow_lift: prof.shadow_lift,
+                };
+                let lut_256 = sample_lut(&curve_params, 256);
+                apply_sdr_gamma_ramp(&mon.gdi_name, Some(&lut_256));
+                return;
+            }
+        }
+        apply_sdr_gamma_ramp(&mon.gdi_name, None);
+    }
+}
+
+/// Syncs the SDR GDI gamma ramp for an active preset (e.g. when Windows HDR toggles OFF).
+pub fn sync_preset_sdr_gamma_ramp(mon: &MonitorInfo, profile: &ImageAdjustmentProfile) {
+    if profile.mode != ImageProfileMode::Sdr || mon.hdr_enabled {
+        return;
+    }
+    if mon.acm_enabled {
+        apply_sdr_gamma_ramp(&mon.gdi_name, None);
+    } else {
+        let curve_params = CurveParams {
+            mode: profile.mode,
+            hdr_s_curve: profile.hdr_s_curve,
+            midtone_boost: profile.midtone_boost,
+            shadow_lift: profile.shadow_lift,
+        };
+        let lut_256 = sample_lut(&curve_params, 256);
+        apply_sdr_gamma_ramp(&mon.gdi_name, Some(&lut_256));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -784,5 +1012,21 @@ mod tests {
         // User cleared custom profile in Windows -> backup clears to None
         update_previous_profile_backup(&mut slot, None);
         assert_eq!(slot, None);
+    }
+
+    #[test]
+    fn preset_cache_filename_is_deterministic_and_distinct() {
+        let a = preset_cache_filename("MON_1", ImageProfileMode::Sdr, b"icc-bytes-1");
+        let a2 = preset_cache_filename("MON_1", ImageProfileMode::Sdr, b"icc-bytes-1");
+        let b = preset_cache_filename("MON_1", ImageProfileMode::Hdr, b"icc-bytes-1");
+        let c = preset_cache_filename("MON_2", ImageProfileMode::Sdr, b"icc-bytes-1");
+        let d = preset_cache_filename("MON_1", ImageProfileMode::Sdr, b"icc-bytes-2");
+
+        assert_eq!(a, a2);
+        assert!(a.starts_with("OledVeil_p_"));
+        assert!(a.ends_with(".icm"));
+        assert_ne!(a, b);
+        assert_ne!(a, c);
+        assert_ne!(a, d);
     }
 }

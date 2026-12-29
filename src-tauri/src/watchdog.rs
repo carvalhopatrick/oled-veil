@@ -1,6 +1,7 @@
-use crate::config::{load_state_from, portable_dir, save_state_to, RuntimeState};
+use crate::config::{load_config_from, load_state_from, portable_dir, save_state_to, ImageProfileMode, RuntimeState};
 use crate::features::cursor::restore_system_cursors;
 use crate::features::desktop_icons::restore_desktop_icons;
+use crate::features::icc::revert_preset_icc_entry;
 use crate::features::taskbar::restore_taskbar_hwnd_alpha;
 use crate::monitors::{enumerate_monitors, set_monitor_hdr};
 use std::os::windows::process::CommandExt;
@@ -150,12 +151,31 @@ pub fn recover_from_dirty_state() {
     for hwnd_raw in state.dirty_taskbar_hwnds.drain(..) {
         restore_taskbar_hwnd_alpha(hwnd_raw);
     }
-    if !state.dirty_hdr_restore.is_empty() {
+    if !state.dirty_hdr_restore.is_empty() || !state.dirty_icc_restore.is_empty() {
         let mons = enumerate_monitors();
         for entry in state.dirty_hdr_restore.drain(..) {
             if let Some(m) = mons.iter().find(|m| m.id == entry.monitor_id) {
                 if m.hdr_enabled != entry.original_hdr_enabled {
                     let _ = set_monitor_hdr(m, entry.original_hdr_enabled);
+                }
+            }
+        }
+        if !state.dirty_icc_restore.is_empty() {
+            let cfg_opt = load_config_from(&dir).ok().map(|(c, _)| c);
+            for entry in state.dirty_icc_restore.drain(..) {
+                if let Some(m) = mons.iter().find(|m| m.id == entry.monitor_id) {
+                    let restore_prof = if entry.mode == ImageProfileMode::Sdr
+                        && entry.restore_oled_veil_active
+                    {
+                        cfg_opt.as_ref().and_then(|c| {
+                            entry.restore_oled_veil_profile_id.as_deref().and_then(|id| {
+                                c.image_adjustments.profiles.iter().find(|p| p.id == id)
+                            })
+                        })
+                    } else {
+                        None
+                    };
+                    revert_preset_icc_entry(m, &entry, restore_prof);
                 }
             }
         }

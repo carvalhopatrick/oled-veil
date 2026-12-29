@@ -1,5 +1,6 @@
-use crate::config::{AppConfig, AppPreset, DirtyHdrEntry, PresetHdrMode, RuntimeState};
+use crate::config::{AppConfig, AppPreset, DirtyHdrEntry, ImageProfileMode, PresetHdrMode, RuntimeState};
 use crate::context::WindowInfo;
+use crate::features::icc::revert_preset_icc_entry;
 use crate::monitors::{set_monitor_hdr, MonitorInfo};
 use crate::watchdog::WatchdogController;
 use std::collections::HashSet;
@@ -15,6 +16,41 @@ pub struct EffectivePresetOverrides {
     pub dim_percent: u8,
     pub desktop_icon_delay_sec: u32,
     pub hdr_mode: PresetHdrMode,
+    pub preset_changed: bool,
+    pub matched_preset: Option<AppPreset>,
+}
+
+pub fn preset_target_monitors<'a>(
+    preset: &AppPreset,
+    monitors: &'a [MonitorInfo],
+    protected_set: &HashSet<String>,
+) -> Vec<&'a MonitorInfo> {
+    match preset.image_monitor_id.as_deref() {
+        Some(id) => monitors.iter().filter(|m| m.id == id).collect(),
+        None => monitors
+            .iter()
+            .filter(|m| protected_set.contains(m.id.as_str()))
+            .collect(),
+    }
+}
+
+pub fn restore_icc_sync(state: &mut RuntimeState, cfg: &AppConfig, monitors: &[MonitorInfo]) {
+    if state.dirty_icc_restore.is_empty() {
+        return;
+    }
+    for entry in state.dirty_icc_restore.drain(..) {
+        if let Some(m) = monitors.iter().find(|m| m.id == entry.monitor_id) {
+            let restore_prof = if entry.mode == ImageProfileMode::Sdr && entry.restore_oled_veil_active {
+                entry
+                    .restore_oled_veil_profile_id
+                    .as_deref()
+                    .and_then(|id| cfg.image_adjustments.profiles.iter().find(|p| p.id == id))
+            } else {
+                None
+            };
+            revert_preset_icc_entry(m, &entry, restore_prof);
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -46,7 +82,8 @@ impl PresetController {
         };
 
         let next_id = matched.map(|p| p.id.clone());
-        if next_id != self.last_active_preset_id {
+        let preset_changed = next_id != self.last_active_preset_id;
+        if preset_changed {
             // Preset changed: restore any previous preset HDR overrides first
             self.restore_hdr_if_needed(state, monitors);
             self.last_active_preset_id = next_id.clone();
@@ -81,8 +118,13 @@ impl PresetController {
                 dim_percent: p.dim_percent,
                 desktop_icon_delay_sec: p.desktop_icon_delay_sec,
                 hdr_mode: p.hdr_mode.clone(),
+                preset_changed,
+                matched_preset: Some(p.clone()),
             },
-            None => EffectivePresetOverrides::default(),
+            None => EffectivePresetOverrides {
+                preset_changed,
+                ..Default::default()
+            },
         }
     }
 

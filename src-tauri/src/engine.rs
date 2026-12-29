@@ -1,5 +1,6 @@
 use crate::config::{
-    portable_dir, save_config_to, save_state_to, AppConfig, DebugLogController, RuntimeState,
+    portable_dir, save_config_to, save_state_to, AppConfig, AppPreset, DebugLogController,
+    ImageProfileMode, PresetHdrMode, RuntimeState,
 };
 use crate::context::gamepad::XInputGamepadPoller;
 use crate::context::input::{
@@ -118,6 +119,7 @@ pub enum EngineCmd {
     SetManualBlackout(bool),
     ToggleManualBlackout,
     ToggleHdr,
+    ToggleMonitorHdr(String),
     PinPreset(Option<String>),
     MarkPixelRefreshed,
     TestAutoDim,
@@ -134,8 +136,233 @@ pub enum EngineCmd {
     CheckForUpdates { notify_toast: bool },
     ApplySavedImageProfile { monitor_id: String, profile_id: String },
     RestoreMonitorImageProfile { monitor_id: String },
+    EnsureWatchdog,
     RefreshSnapshot,
     Quit,
+}
+
+enum PresetIccTask {
+    Transition {
+        target_preset: Option<AppPreset>,
+        monitors: Vec<MonitorInfo>,
+        protected_set: HashSet<String>,
+    },
+    SyncSdrRamp {
+        preset: AppPreset,
+        monitors: Vec<MonitorInfo>,
+        protected_set: HashSet<String>,
+    },
+}
+
+fn spawn_preset_icc_worker(
+    app: AppHandle<Wry>,
+    shared: Arc<SharedAppState>,
+    cmd_tx: Sender<EngineCmd>,
+    dir: std::path::PathBuf,
+) -> Sender<PresetIccTask> {
+    let (tx, rx) = crossbeam_channel::unbounded::<PresetIccTask>();
+    std::thread::Builder::new()
+        .name("oled-veil-preset-icc".to_string())
+        .spawn(move || {
+            while let Ok(task) = rx.recv() {
+                match task {
+                    PresetIccTask::Transition {
+                        target_preset,
+                        monitors,
+                        protected_set,
+                    } => {
+                        let old_entries: Vec<_> = {
+                            let mut st = shared.runtime_state.write();
+                            st.dirty_icc_restore.drain(..).collect()
+                        };
+                        let mut any_changed = !old_entries.is_empty();
+
+                        if !old_entries.is_empty() {
+                            let cfg_snap = shared.config.read().clone();
+                            for entry in &old_entries {
+                                if let Some(mon) =
+                                    monitors.iter().find(|m| m.id == entry.monitor_id)
+                                {
+                                    let restore_prof = if entry.mode == ImageProfileMode::Sdr
+                                        && entry.restore_oled_veil_active
+                                    {
+                                        entry.restore_oled_veil_profile_id.as_deref().and_then(
+                                            |id| {
+                                                cfg_snap
+                                                    .image_adjustments
+                                                    .profiles
+                                                    .iter()
+                                                    .find(|p| p.id == id)
+                                            },
+                                        )
+                                    } else {
+                                        None
+                                    };
+                                    crate::features::icc::revert_preset_icc_entry(
+                                        mon,
+                                        entry,
+                                        restore_prof,
+                                    );
+                                }
+                            }
+                            {
+                                let mut cfg = shared.config.write();
+                                for entry in &old_entries {
+                                    let mon_cfg = cfg
+                                        .image_adjustments
+                                        .per_monitor
+                                        .entry(entry.monitor_id.clone())
+                                        .or_default();
+                                    if entry.mode == ImageProfileMode::Hdr {
+                                        mon_cfg.applied_hdr_active = entry.restore_oled_veil_active;
+                                        mon_cfg.applied_hdr_profile_id =
+                                            entry.restore_oled_veil_profile_id.clone();
+                                    } else {
+                                        mon_cfg.applied_sdr_active = entry.restore_oled_veil_active;
+                                        mon_cfg.applied_sdr_profile_id =
+                                            entry.restore_oled_veil_profile_id.clone();
+                                    }
+                                }
+                                let _ = save_config_to(&dir, &cfg);
+                            }
+                        }
+
+                        if let Some(preset) = target_preset {
+                            let has_icc = preset.sdr_image_profile_id.is_some()
+                                || preset.hdr_image_profile_id.is_some();
+                            if has_icc {
+                                let cfg_snap = shared.config.read().clone();
+                                let backups_snap =
+                                    shared.runtime_state.read().icc_backups.clone();
+                                let target_mons = crate::features::presets::preset_target_monitors(
+                                    &preset,
+                                    &monitors,
+                                    &protected_set,
+                                );
+                                let mut new_dirty = Vec::new();
+                                let mut applied_updates: Vec<(String, ImageProfileMode, String)> =
+                                    Vec::new();
+
+                                for mon in target_mons {
+                                    let mut effective_mon = mon.clone();
+                                    if preset.hdr_mode != PresetHdrMode::Unchanged
+                                        && effective_mon.hdr_supported
+                                    {
+                                        effective_mon.hdr_enabled =
+                                            preset.hdr_mode == PresetHdrMode::On;
+                                    }
+                                    for (pid_opt, expected_mode) in [
+                                        (
+                                            preset.sdr_image_profile_id.as_deref(),
+                                            ImageProfileMode::Sdr,
+                                        ),
+                                        (
+                                            preset.hdr_image_profile_id.as_deref(),
+                                            ImageProfileMode::Hdr,
+                                        ),
+                                    ] {
+                                        let Some(pid) = pid_opt else { continue };
+                                        let Some(prof) = cfg_snap
+                                            .image_adjustments
+                                            .profiles
+                                            .iter()
+                                            .find(|p| p.id == pid && p.mode == expected_mode)
+                                        else {
+                                            continue;
+                                        };
+                                        match crate::features::icc::apply_preset_icc_profile(
+                                            &effective_mon,
+                                            prof,
+                                            backups_snap.get(&mon.id),
+                                            cfg_snap.image_adjustments.per_monitor.get(&mon.id),
+                                        ) {
+                                            Ok(dirty) => {
+                                                new_dirty.push(dirty);
+                                                applied_updates.push((
+                                                    mon.id.clone(),
+                                                    expected_mode,
+                                                    pid.to_string(),
+                                                ));
+                                            }
+                                            Err(e) => {
+                                                tracing::warn!(
+                                                    "Preset ICC apply failed for {} ({}): {e}",
+                                                    mon.friendly_name,
+                                                    preset.name
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if !new_dirty.is_empty() {
+                                    any_changed = true;
+                                    {
+                                        let mut st = shared.runtime_state.write();
+                                        st.dirty_icc_restore = new_dirty;
+                                        let _ = save_state_to(&dir, &st);
+                                    }
+                                    {
+                                        let mut cfg = shared.config.write();
+                                        for (mon_id, mode, pid) in applied_updates {
+                                            let mon_cfg = cfg
+                                                .image_adjustments
+                                                .per_monitor
+                                                .entry(mon_id)
+                                                .or_default();
+                                            if mode == ImageProfileMode::Hdr {
+                                                mon_cfg.applied_hdr_active = true;
+                                                mon_cfg.applied_hdr_profile_id = Some(pid);
+                                            } else {
+                                                mon_cfg.applied_sdr_active = true;
+                                                mon_cfg.applied_sdr_profile_id = Some(pid);
+                                            }
+                                        }
+                                        let _ = save_config_to(&dir, &cfg);
+                                    }
+                                    let _ = cmd_tx.send(EngineCmd::EnsureWatchdog);
+                                }
+                            }
+                        } else if any_changed {
+                            let st = shared.runtime_state.read();
+                            let _ = save_state_to(&dir, &st);
+                        }
+
+                        if any_changed {
+                            let _ = app.emit("veil://config-changed", ());
+                            let _ = cmd_tx.send(EngineCmd::RefreshSnapshot);
+                        }
+                    }
+                    PresetIccTask::SyncSdrRamp {
+                        preset,
+                        monitors,
+                        protected_set,
+                    } => {
+                        let Some(pid) = preset.sdr_image_profile_id.as_deref() else {
+                            continue;
+                        };
+                        let cfg_snap = shared.config.read().clone();
+                        let Some(prof) = cfg_snap
+                            .image_adjustments
+                            .profiles
+                            .iter()
+                            .find(|p| p.id == pid && p.mode == ImageProfileMode::Sdr)
+                        else {
+                            continue;
+                        };
+                        for mon in crate::features::presets::preset_target_monitors(
+                            &preset,
+                            &monitors,
+                            &protected_set,
+                        ) {
+                            crate::features::icc::sync_preset_sdr_gamma_ramp(mon, prof);
+                        }
+                    }
+                }
+            }
+        })
+        .expect("Failed to spawn Preset ICC worker thread");
+    tx
 }
 
 pub struct SharedAppState {
@@ -221,6 +448,7 @@ fn run_engine_loop(
     let mut last_media_poll_ms = 0u64;
     let mut media_snapshot = MediaSnapshot::default();
     let media_poller = MediaPoller::spawn();
+    let preset_icc_tx = spawn_preset_icc_worker(app.clone(), shared.clone(), cmd_tx.clone(), dir.clone());
     let mut pid_exe_cache: HashMap<u32, String> = HashMap::new();
     let mut last_had_overlays = false;
 
@@ -533,6 +761,16 @@ fn run_engine_loop(
                     monitors = enumerate_monitors();
                     *shared.monitors.write() = monitors.clone();
                 }
+                EngineCmd::ToggleMonitorHdr(monitor_id) => {
+                    if let Some(m) = monitors
+                        .iter()
+                        .find(|m| m.id == monitor_id && m.hdr_supported)
+                    {
+                        let _ = set_monitor_hdr(m, !m.hdr_enabled);
+                        monitors = enumerate_monitors();
+                        *shared.monitors.write() = monitors.clone();
+                    }
+                }
                 EngineCmd::PinPreset(pid) => {
                     let mut st = shared.runtime_state.write();
                     st.pinned_preset_id = pid.unwrap_or_default();
@@ -621,6 +859,8 @@ fn run_engine_loop(
                     desktop_icons.restore_if_needed(&mut st);
                     taskbar_prot.restore_transparent_taskbars(&mut st);
                     preset_ctrl.restore_hdr_if_needed(&mut st, &monitors);
+                    let cfg_snap = shared.config.read().clone();
+                    crate::features::presets::restore_icc_sync(&mut st, &cfg_snap, &monitors);
                     auto_dim.manual_dim = false;
                     auto_dim.set_manual_blackout(false, &[], HashSet::new(), now_ms);
                     auto_dim.peek_active = false;
@@ -791,6 +1031,10 @@ fn run_engine_loop(
                         let _ = tx.send(EngineCmd::RefreshSnapshot);
                     });
                 }
+                EngineCmd::EnsureWatchdog => {
+                    let st = shared.runtime_state.read();
+                    watchdog.ensure_running_and_save_state(&st);
+                }
                 EngineCmd::RefreshSnapshot => {
                     last_ui_emit = Instant::now() - Duration::from_millis(500);
                 }
@@ -802,6 +1046,8 @@ fn run_engine_loop(
                         desktop_icons.restore_if_needed(&mut st);
                         taskbar_prot.restore_transparent_taskbars(&mut st);
                         preset_ctrl.restore_hdr_if_needed(&mut st, &monitors);
+                        let cfg_snap = shared.config.read().clone();
+                        crate::features::presets::restore_icc_sync(&mut st, &cfg_snap, &monitors);
                         st.clear_dirty_flags();
                         let _ = save_state_to(&dir, &st);
                     }
@@ -881,6 +1127,13 @@ fn run_engine_loop(
                 &mut watchdog,
             )
         };
+        if preset_overrides.preset_changed {
+            let _ = preset_icc_tx.send(PresetIccTask::Transition {
+                target_preset: preset_overrides.matched_preset.clone(),
+                monitors: monitors.clone(),
+                protected_set: protected_set.clone(),
+            });
+        }
 
         taskbar_prot.sync_auto_hide(&cfg_snap, preset_overrides.auto_hide_taskbar);
 
@@ -891,6 +1144,15 @@ fn run_engine_loop(
             win32.send(Win32Cmd::EnsureRawInput);
             if refresh_monitor_hdr_states(&mut monitors) {
                 *shared.monitors.write() = monitors.clone();
+                if let Some(ref active_preset) = preset_overrides.matched_preset {
+                    if active_preset.sdr_image_profile_id.is_some() {
+                        let _ = preset_icc_tx.send(PresetIccTask::SyncSdrRamp {
+                            preset: active_preset.clone(),
+                            monitors: monitors.clone(),
+                            protected_set: protected_set.clone(),
+                        });
+                    }
+                }
             }
         }
 
@@ -1339,6 +1601,13 @@ fn handle_hotkey_action(
         }
         HotkeyAction::ToggleHdr => {
             let _ = cmd_tx.send(EngineCmd::ToggleHdr);
+        }
+        HotkeyAction::ToggleMonitorHdr => {
+            if let Some(id) = shared.config.read().hotkeys.toggle_monitor_hdr_id.clone() {
+                if !id.is_empty() {
+                    let _ = cmd_tx.send(EngineCmd::ToggleMonitorHdr(id));
+                }
+            }
         }
         HotkeyAction::ToggleBrowserDim => {
             {
